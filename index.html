@@ -849,6 +849,7 @@ tr:hover td{background:#fdf9f3}
     <button class="btn" onclick="nsDownloadFullBackup()" title="Download a backup file of every quote &amp; invoice (cloud + this device)" style="background:#fff;color:#2d6a30;border:1.5px solid #9cc79f;font-size:12px;padding:6px 12px;border-radius:6px">⬇️ Backup file</button>
   </div>
   <p style="font-size:12px;color:#6b5a3a">Older completed records are archived, never deleted. Search checks all dates. Unpaid, undelivered, and commission-unconfirmed invoices stay active.</p>
+  <p><button class="btn btn-g" type="button" onclick="NorwoodBilling.show()">Billing &amp; payment review</button></p>
   <div id="history-list"></div>
 </div>
 
@@ -1016,6 +1017,11 @@ tr:hover td{background:#fdf9f3}
       <input type="text" id="pm-notes" placeholder="Check #, reference, etc." style="padding:8px 12px;border-radius:5px;border:1.5px solid #d5c8a8;font-size:13px;font-family:inherit;outline:none;width:100%">
     </div>
 
+    <div class="fg" style="margin-bottom:12px">
+      <label class="lbl" for="pm-received-by">Received by</label>
+      <select id="pm-received-by"><option value="">Select staff member</option></select>
+    </div>
+    <label style="display:block;margin-bottom:12px"><input type="checkbox" id="pm-print-receipt"> Print receipt after recording</label>
     <div id="pm-preview" style="background:#eaf3de;border-radius:6px;padding:10px 14px;font-size:12px;color:#2d6a30;font-weight:600;margin-bottom:16px;display:none"></div>
     <label id="pm-confirm-full-row" style="display:none;align-items:flex-start;gap:8px;background:#fff8e6;border:1.5px solid #e0c070;border-radius:6px;padding:10px 12px;margin:-8px 0 16px;font-size:12px;color:#6b4e0a;font-weight:600;cursor:pointer"><input type="checkbox" id="pm-confirm-full" style="margin-top:2px;width:16px;height:16px"><span id="pm-confirm-full-text">Yes — the full amount was received. Mark this invoice PAID IN FULL.</span></label>
 
@@ -6412,8 +6418,9 @@ function openPaymentModal(id) {
   currentPaymentId = id;
 
   var grand = q.grand || 0;
-  var paid = q.amountPaid || 0;
-  var balance = grand - paid;
+  var paymentState = nsPayState(q);
+  var paid = paymentState.paid + paymentState.credits;
+  var balance = paymentState.balance;
 
   document.getElementById('payment-modal-ref').textContent = q.quoteNum + ' — ' + (q.customer.name || '—');
   document.getElementById('pm-total').textContent = '$' + grand.toFixed(2);
@@ -6434,6 +6441,10 @@ function openPaymentModal(id) {
   }
 
   document.getElementById('pm-notes').value = '';
+  var staff = document.getElementById('pm-received-by');
+  staff.replaceChildren(new Option('Select staff member', ''), ...NS_STAFF_NAMES.map(function(name){ return new Option(name, name); }));
+  if(NS_STAFF_NAMES.includes(nsActingAs())) staff.value = nsActingAs();
+  document.getElementById('pm-print-receipt').checked = false;
   var cf = document.getElementById('pm-confirm-full'); if(cf) cf.checked = false;
 
   // Show already-recorded payments with an Undo option on each
@@ -6443,9 +6454,13 @@ function openPaymentModal(id) {
       histEl.innerHTML = '<div style="font-size:11px;font-weight:700;color:#8B6914;text-transform:uppercase;letter-spacing:.5px;margin:2px 0 6px">Recorded Payments</div>' +
         q.paymentHistory.map(function(p,i){
           return '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;padding:4px 0;border-bottom:1px solid #f0e8d8">' +
-            '<span>'+p.date+' &middot; '+p.method+' &middot; <strong>$'+(p.amount||0).toFixed(2)+'</strong>'+(p.notes?' &middot; '+p.notes:'')+'</span>' +
-            '<button onclick="removePaymentEntry('+i+')" style="background:transparent;border:1px solid #e08080;color:#c04040;font-size:10px;border-radius:4px;padding:2px 9px;cursor:pointer;margin-left:8px;white-space:nowrap">Undo</button>' +
-          '</div>';
+            '<span>'+nsEsc(p.date)+' &middot; '+nsEsc(p.method)+' &middot; <strong>$'+(p.amount||0).toFixed(2)+'</strong>'+(p.notes?' &middot; '+nsEsc(p.notes):'') +
+            (p.receivedBy?' &middot; Taken by '+nsEsc(p.receivedBy):'') +
+            (p.voidedAt?' &middot; Reversed by '+nsEsc(p.voidedBy)+': '+nsEsc(p.voidReason):
+             p.reviewedAt?' &middot; Reviewed by '+nsEsc(p.reviewedBy)+' on '+new Date(p.reviewedAt).toLocaleDateString():
+             p.discrepancy?' &middot; Flagged: '+nsEsc(p.discrepancy):'') + '</span>' +
+            (p.billingId ? '' : '<button onclick="removePaymentEntry('+i+')" style="margin-left:8px">Undo</button>') +
+            '</div>';
         }).join('') +
         '<div style="height:10px"></div>';
     } else {
@@ -6472,7 +6487,7 @@ function updatePaymentPreview() {
   if(type === 'deposit' && parseFloat(amtEl.value) === grand) {
     amtEl.value = Math.round(grand * 0.5);
   } else if(type === 'full') {
-    amtEl.value = grand.toFixed(2);
+    amtEl.value = Math.max(0, grand - paid).toFixed(2);
   } else if(type === 'balance') {
     amtEl.value = (grand - paid).toFixed(2);
   } else if(type === 'net30') {
@@ -6523,7 +6538,16 @@ function recordPayment() {
   var method = document.getElementById('pm-method').value;
   var notes = document.getElementById('pm-notes').value;
   var grand = q.grand || 0;
-  var alreadyPaid = nsPaidFromHistory(q.paymentHistory || []);
+  var paymentState = nsPayState(q);
+  var alreadyPaid = paymentState.paid + paymentState.credits;
+  var receivedBy = document.getElementById('pm-received-by').value;
+  var counterPayment = q.type === 'invoice' && type !== 'net30';
+  var printReceipt = counterPayment && document.getElementById('pm-print-receipt').checked;
+  if(counterPayment && !NS_STAFF_NAMES.includes(receivedBy)) { alert('Select who received this payment.'); return; }
+  if(counterPayment && (method === 'Check' || method === 'Credit Card') && !notes.trim()) {
+    alert('Enter the check number or terminal receipt reference.');
+    return;
+  }
   if(type !== 'net30' && amount <= 0) { alert('Enter the amount received (or choose Net 30).'); return; }
   if(type !== 'net30' && (alreadyPaid + amount) >= grand - 0.01) {
     var cfb = document.getElementById('pm-confirm-full');
@@ -6535,20 +6559,33 @@ function recordPayment() {
 
   // Record in payment history
   if(!q.paymentHistory) q.paymentHistory = [];
-  q.paymentHistory.push({
+  if(!q.paymentHistory.length && paymentState.paid > 0) q.billingLegacyPaid = paymentState.paid;
+  var entry = {
     date: new Date().toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}),
     timestamp: Date.now(),
     type: type,
-    amount: amount,
+    amount: type === 'net30' ? 0 : Math.round(amount * 100) / 100,
     method: method,
-    notes: notes
-  });
+    notes: notes.trim()
+  };
+  if(counterPayment) {
+    entry.billingId = crypto.randomUUID();
+    entry.receivedBy = receivedBy;
+    nsSetActingAs(receivedBy);
+    q.timestamp = Math.max(entry.timestamp, (Number(q.timestamp) || 0) + 1);
+  }
+  q.paymentHistory.push(entry);
 
   // Recalculate from the full payment history (single source of truth)
   if(type === 'net30') { q.dueDate = getNet30Date(); }
   recomputePayment(q);
 
   saveQuotesToStorage(quotes);
+  if(nsLastQuoteWriteFailed) return;
+  if(printReceipt) {
+    try { NorwoodBilling.receipt(q, entry); }
+    catch(error) { showToast(error.message, '#a5251a'); }
+  }
   var wasInvoiceOnScreen = (currentInvoiceRecordId && currentInvoiceRecordId === currentPaymentId);
   if(wasInvoiceOnScreen) { var pe = document.getElementById('c-payment'); if(pe) pe.value = q.payment; }
   closePaymentModal();
@@ -6568,7 +6605,7 @@ function recordPayment() {
 function recomputePayment(q){
   var grand = q.grand || 0;
   var hist = q.paymentHistory || [];
-  var paid = hist.filter(function(p){return p.type!=='net30';}).reduce(function(s,p){return s+(p.amount||0);},0);
+  var paid = (Number(q.billingLegacyPaid) || 0) + nsPaidFromHistory(hist);
   var credits = nsCreditsFromHistory(q.returnsHistory||[]);
   var hasNet30 = hist.some(function(p){return p.type==='net30';});
   var terms = (q.customer && q.customer.payment) || q.paymentStatus || '50% DEPOSIT REQUIRED';
@@ -6588,7 +6625,7 @@ function recomputePayment(q){
 
 // Sum of real payments in a history array (Net 30 markers carry no money)
 function nsPaidFromHistory(hist){
-  return (hist||[]).filter(function(p){return p.type!=='net30';}).reduce(function(s,p){return s+(parseFloat(p.amount)||0);},0);
+  return (hist||[]).filter(function(p){return p.type!=='net30' && !p.voidedAt;}).reduce(function(s,p){return s+(parseFloat(p.amount)||0);},0);
 }
 
 // Sum of net credit amounts recorded against an invoice (parallel to nsPaidFromHistory)
@@ -6600,8 +6637,8 @@ function nsCreditsFromHistory(hist){
 function nsPayState(q){
   var grand = q.grand || 0;
   var hist = q.paymentHistory || [];
-  var paid = nsPaidFromHistory(hist);
-  if(!hist.length && (q.amountPaid||0) > 0) paid = q.amountPaid; // legacy record saved before payment history existed
+  var paid = (Number(q.billingLegacyPaid) || 0) + nsPaidFromHistory(hist);
+  if(!hist.length && !q.billingLegacyPaid && (q.amountPaid||0) > 0) paid = q.amountPaid; // legacy record saved before payment history existed
   var credits = nsCreditsFromHistory(q.returnsHistory||[]);
   var bal = Math.max(0, grand - paid - credits);
   var terms = (q.customer && q.customer.payment) || q.paymentStatus || q.payment || '50% DEPOSIT REQUIRED';
@@ -6613,7 +6650,7 @@ function nsPayState(q){
   else if(terms === 'COD') status = 'COD';
   else if(terms === 'BALANCE DUE') status = 'BALANCE DUE';
   else status = '50% DEPOSIT REQUIRED';
-  var money = hist.filter(function(p){return p.type!=='net30';});
+  var money = hist.filter(function(p){return p.type!=='net30' && !p.voidedAt;});
   return { status: status, paid: paid, credits: credits, balance: bal, grand: grand, partial: (paid > 0 || credits > 0) && bal > 0.01, unpaid: paid <= 0 && credits <= 0,
            last: money.length ? money[money.length-1] : null, dueDate: q.dueDate || '' };
 }
@@ -6857,6 +6894,7 @@ function removePaymentEntry(idx){
   var q = quotes.find(function(x){return x.id===currentPaymentId;});
   if(!q || !q.paymentHistory || !q.paymentHistory[idx]) return;
   var p = q.paymentHistory[idx];
+  if(p.billingId) return;
   if(!confirm('Remove this payment of $'+(p.amount||0).toFixed(2)+' ('+p.date+')? The balance will be recalculated.')) return;
   q.paymentHistory.splice(idx,1);
   recomputePayment(q);
@@ -10566,6 +10604,7 @@ console.log('[PICKUP] active');
   <script src="norwood-navigation.js?v=20261130-lumber"></script>
   <script src="norwood-fulfillment.js?v=20260930-customer-receipt"></script>
   <script src="norwood-credits.js?v=20261116-credit-memo"></script>
+  <script src="norwood-billing.js?v=20261201"></script>
   <script src="ns-version.js?v=20260930-customer-receipt"></script>
 </body>
 </html>
