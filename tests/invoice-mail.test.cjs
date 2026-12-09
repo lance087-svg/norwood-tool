@@ -67,7 +67,7 @@ test('confirmation, cancellation and reopening use different front-end paths',as
   const localStorage={getItem:k=>storage[k] || null,setItem:(k,v)=>storage[k]=v,removeItem:k=>delete storage[k]};
   const q=invoice(11,'2026-12-10',{invoicedAt:now,history:[{action:'invoiced',at:now}]});
   const d={readyState:'loading',addEventListener:(n,f)=>event[n]=f};
-  const ctx={document:d,window:{currentInvoiceRecordId:11,getSavedQuotesRaw:()=>[q]},navigator:{onLine:false},Date:{now:()=>now},localStorage,queueMicrotask:f=>microtasks.push(f)};
+  const ctx={document:d,window:{currentInvoiceRecordId:11,getSavedQuotesRaw:()=>[q]},navigator:{onLine:false},Date:{now:()=>now},localStorage,setTimeout:f=>microtasks.push(f)};
   vm.runInNewContext(src('norwood-invoice-mail.js'),ctx);
   function click(id){event.click({target:{closest:selector=>selector===id}});microtasks.splice(0).forEach(fn=>fn());}
   click('#ns-inv-cancel');click('#invoice-view');assert.deepEqual(Object.keys(storage),[]);

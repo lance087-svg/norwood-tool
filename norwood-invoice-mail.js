@@ -48,10 +48,12 @@
   document.addEventListener('click',event=>{
     if(!event.target.closest?.('#ns-inv-ok'))return;
     const at=Date.now();
-    queueMicrotask(()=>{
+    // A trusted browser click may flush microtasks between capture and onclick.
+    // Read the saved invoice only after the entire confirmation handler finishes.
+    setTimeout(()=>{
       const q=current();
       if(q && q.invoicedAt>=at && q.history?.some(h=>h.action==='invoiced' && h.at===q.invoicedAt))enqueue(q,!!config());
-    });
+    },0);
   },true);
   function modal(title) {
     const d=el('dialog');d.style.cssText='width:min(780px,95vw);max-height:87vh;overflow:auto;padding:20px;border:1px solid #bbb;border-radius:8px;margin:auto;color:#192a3b';
