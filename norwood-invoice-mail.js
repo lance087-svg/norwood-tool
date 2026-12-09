@@ -116,10 +116,10 @@
     search.type='search';search.placeholder='Customer, email, invoice or status';search.setAttribute('aria-label',search.placeholder);
     let offset=0;
     async function load() {
-      if(!config()){results.replaceChildren(el('p','Automatic email is off on this device.'),button('Connect this device',()=>load()));return;}
+      if(!config()){results.replaceChildren(el('p','Automatic email is off on this device.'),button('Connect this device',()=>connect(load)));return;}
       results.replaceChildren(el('p','Loading delivery history…'));
       try {
-        const r=await api({action:'list',query:search.value,offset});results.replaceChildren();
+        const r=await api({action:'list',query:search.value,offset});results.replaceChildren(el('p','Automatic invoice email is on for this device.'));
         if(r.review)results.append(el('p',r.review));
         if(!r.jobs.length)results.append(el('p','No matching deliveries.'));
         r.jobs.forEach(j=>results.append(jobCard(j)));
