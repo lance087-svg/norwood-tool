@@ -145,12 +145,19 @@ textarea{min-height:70px;resize:vertical}
     <div class="ph" style="background:#1a56b3">🛒 Marketplace inbox <small id="mp-sync" style="color:#d6e4fb"></small></div>
     <div class="pb">
       <div class="mp-tabs" id="mp-tabs">
-        <span class="mpt on" data-t="need">⚠️ Needs you<span class="c" id="mpc-need">0</span></span>
+        <span class="mpt on" data-t="all">All inquiries<span class="c" id="mpc-all">0</span></span>
+        <span class="mpt" data-t="need">⚠️ Needs you<span class="c" id="mpc-need">0</span></span>
         <span class="mpt" data-t="wait">⏳ Waiting on buyer<span class="c" id="mpc-wait">0</span></span>
         <span class="mpt" data-t="closed">✓ Closed (14 days)<span class="c" id="mpc-closed">0</span></span>
         <input type="text" id="mp-search" placeholder="Search buyer, listing, phone…" style="flex:1;min-width:150px">
       </div>
       <div id="mp-list"><div class="empty">Loading…</div></div>
+      <details style="margin-top:12px"><summary style="cursor:pointer">Import Messenger conversations</summary>
+        <label for="mp-batch">Paste seller threads with their Messenger thread IDs and dated messages.</label>
+        <textarea id="mp-batch" style="width:100%" spellcheck="false"></textarea>
+        <button class="btn btn-w" id="mp-import" type="button">Import conversations</button>
+        <span id="mp-result" role="status"></span>
+      </details>
     </div>
   </div>
 
@@ -245,8 +252,8 @@ async function patchDoc(path, obj, mask){
 // ── State ────────────────────────────────────────────────────────────────────
 var range = localStorage.getItem('ns_act_range') || 'today';
 var filter = 'all';
-var EVENTS = [], NEEDS = [], DISMISS = {}, NAMES = {}, MP = [], mpTab = 'need', MP_SHOW = 8;
-try { mpTab = localStorage.getItem('ns_act_mptab') || 'need'; } catch (e) {}
+var EVENTS = [], NEEDS = [], DISMISS = {}, NAMES = {}, MP = [], mpTab = 'all', MP_SHOW = 8, mpReadError = false;
+try { mpTab = localStorage.getItem('ns_act_mptab_v2') || 'all'; } catch (e) {}
 var who = localStorage.getItem('ns_inv_actingAs') || '';
 $('who').value = who;
 $('who').onchange = function(){ who = this.value; localStorage.setItem('ns_inv_actingAs', who); };
@@ -281,8 +288,9 @@ async function load(){
       runQuery('ns_quotes', 'timestamp', Math.min(b.s, since14)),
       getDoc('ns_sync/ns_po_log'),
       getDoc('ns_sync/ns_activity_meta'),
-      runQuery('ns_mp_threads', 'lastAt', Date.now() - 45 * 864e5, 400).catch(function(){ return []; })
+      runQuery('ns_mp_threads', 'lastAt', Date.now() - 45 * 864e5, 400).catch(function(){ return null; })
     ]);
+    mpReadError = res[4] === null;
     MP = res[4] || [];
     var acts = res[0], quotes = res[1].filter(function(q){ return !q.removed; }), polog = (res[2] && res[2].data) || [], meta = res[3];
     DISMISS = (meta && meta.data) || {};
@@ -357,26 +365,29 @@ function buildMP(b){
 }
 function renderMP(){
   var s = key($('mp-search').value), cutClosed = Date.now() - 14 * 864e5;
-  var cnt = { need: 0, wait: 0, closed: 0 };
+  var cnt = { all: MP.length, need: 0, wait: 0, closed: 0 };
   var rows = MP.filter(function(t){
     var st = mpStatus(t);
-    if (st === 'closed' && (t.doneAt || t.lastAt || 0) < cutClosed) return false;
-    cnt[st]++;
-    if (st !== mpTab) return false;
+    var inStatusTab = st !== 'closed' || (t.doneAt || t.lastAt || 0) >= cutClosed;
+    if (inStatusTab) cnt[st]++;
+    if (mpTab !== 'all' && (st !== mpTab || !inStatusTab)) return false;
     if (s && key([t.buyer, t.listing, t.phone, t.note, (t.messages || []).map(function(m){ return m.text; }).join(' ')].join(' ')).indexOf(s) < 0) return false;
     return true;
   }).sort(function(a, b){ return (b.lastAt || 0) - (a.lastAt || 0); });
-  ['need', 'wait', 'closed'].forEach(function(k){ $('mpc-' + k).textContent = cnt[k]; });
+  ['all', 'need', 'wait', 'closed'].forEach(function(k){ $('mpc-' + k).textContent = cnt[k]; });
   document.querySelectorAll('.mpt').forEach(function(x){ x.classList.toggle('on', x.dataset.t === mpTab); });
   var open = {}; try { open = JSON.parse(sessionStorage.getItem('ns_mp_open') || '{}'); } catch (e) {}
-  if (!rows.length) { $('mp-list').innerHTML = '<div class="empty">' + (s ? 'No Marketplace threads match that search.' : mpTab === 'need' ? '✅ No Marketplace buyers waiting on you.' : mpTab === 'wait' ? 'No threads waiting on a buyer.' : 'Nothing closed in the last 14 days.') + '</div>'; return; }
+  var lastImport = Math.max(0, ...MP.map(function(t){ return Number(t.syncedAt) || 0; }));
+  $('mp-sync').textContent = mpReadError ? 'Could not load Marketplace' : lastImport ? 'Latest import ' + ago(lastImport) : '';
+  if (mpReadError) { $('mp-list').textContent = 'Could not load conversations. Use Refresh to try again.'; return; }
+  if (!rows.length) { $('mp-list').innerHTML = '<div class="empty">' + (s ? 'No Marketplace threads match that search.' : mpTab === 'all' ? 'No inquiries in the past 45 days.' : mpTab === 'need' ? '✅ No Marketplace buyers waiting on you.' : mpTab === 'wait' ? 'No threads waiting on a buyer.' : 'Nothing closed in the last 14 days.') + '</div>'; return; }
   var more = rows.length - MP_SHOW; if (more > 0) rows = rows.slice(0, MP_SHOW);
   $('mp-list').innerHTML = rows.map(function(t){
     var st = mpStatus(t), msgs = (t.messages || []).slice().sort(function(a, b){ return mpAt(a) - mpAt(b); });
     var last = msgs.length ? msgs[msgs.length - 1] : null;
     var lastLine = last ? (last.from === 'us' ? '↪ We said: ' : '💬 They said: ') + last.text : '';
     var convo = msgs.length ? msgs.map(function(m){ var at = mpAt(m); return '<div class="bub ' + (m.from === 'us' ? 'us' : 'buyer') + '">' + esc(m.text) + (at ? '<span class="bt">' + (m.from === 'us' ? 'Norwood' : esc((t.buyer || '').split(' ')[0])) + ' · ' + dstr(at) + ' ' + tstr(at) + '</span>' : '') + '</div>'; }).join('')
-      : '<div class="seedn">The full back-and-forth will show here after the next hourly Marketplace check opens this thread.</div>';
+      : '<div class="seedn">Open in Messenger to see the conversation.</div>';
     var acts = [];
     acts.push('<a href="' + esc(t.url || 'https://www.facebook.com/messages/?folder=marketplace') + '" target="_blank">💬 Open in Messenger</a>');
     if (t.phone) { acts.push('<a href="' + telHref(t.phone) + '">📞 ' + esc(t.phone) + '</a>'); acts.push('<a href="' + smsHref(t.phone) + '">💬 Text</a>'); }
@@ -392,8 +403,101 @@ function renderMP(){
       + '<div class="convo"><div class="bwrap">' + convo + '</div></div><div class="acts">' + acts.join('') + '</div></details>';
   }).join('') + (more > 0 ? '<div style="text-align:center;margin-top:6px"><button class="btn btn-w" onclick="MP_SHOW=999;renderMP()">Show ' + more + ' more</button></div>' : '');
   document.querySelectorAll('.mpc').forEach(function(d){ d.ontoggle = function(){ open[d.dataset.id] = d.open; try { sessionStorage.setItem('ns_mp_open', JSON.stringify(open)); } catch (e) {} if (d.open) { var c = d.querySelector('.convo'); c.scrollTop = c.scrollHeight; } }; });
-  $('mp-sync').textContent = MP.length ? 'updated hourly · last sync ' + ago(Math.max.apply(null, MP.map(function(t){ return t.syncedAt || t.updatedAt || 0; }))) : '';
+
 }
+
+// Imports are keyed by Messenger thread ID. A Firestore precondition protects
+// a simultaneous staff action or another import between our read and write.
+function validateMarketplaceThread(t) {
+  if (!t || !/^\d{5,25}$/.test(t.threadId) || typeof t.buyer !== 'string' || !t.buyer.trim() ||
+      typeof t.listing !== 'string' || !t.listing.trim() || !Array.isArray(t.messages) || !t.messages.length)
+    throw new Error('Each thread needs a Messenger ID, buyer, listing and messages.');
+  var messages = t.messages.map(function(m) {
+    var at = m && mpAt(m);
+    if (!m || !['buyer','us'].includes(m.from) || typeof m.text !== 'string' || !m.text.trim() ||
+        !Number.isFinite(at) || at < Date.UTC(2004,0,1) || at > Date.now() + 300000)
+      throw new Error('Check the author, text and date of each message for ' + t.buyer + '.');
+    return {from:m.from, text:m.text.trim().slice(0,1500), at:at};
+  });
+  return {threadId:String(t.threadId), buyer:t.buyer.trim(), listing:t.listing.trim(), messages:messages};
+}
+function mergeMarketplaceThread(old, item, now) {
+  var seen = new Set(), messages = [];
+  (old.messages || []).concat(item.messages).forEach(function(m) {
+    var key = JSON.stringify([m.from, mpAt(m), m.text]);
+    if (!seen.has(key)) { seen.add(key); messages.push(m); }
+  });
+  messages.sort(function(a,b){ return mpAt(a) - mpAt(b); });
+  messages = messages.slice(-60);
+  var tail = messages[messages.length - 1], tailAt = mpAt(tail);
+  var lastAt = Math.max(old.lastAt || 0, tailAt);
+  var lastFrom = tailAt === lastAt ? tail.from : old.lastFrom;
+  var changedTail = !old.lastAt || lastAt > old.lastAt || (lastAt === old.lastAt && lastFrom !== old.lastFrom);
+  var buyerReopened = (old.done || old.status === 'closed') && item.messages.some(function(m) {
+    return m.from === 'buyer' && m.at > (old.doneAt || old.lastAt || 0);
+  });
+  var closed = (old.done || old.status === 'closed') && !buyerReopened;
+  var status = closed ? 'closed' : (changedTail || buyerReopened || !old.status)
+    ? (lastFrom === 'us' ? 'waiting_buyer' : 'needs_lance') : old.status;
+  var updates = {
+    threadId:item.threadId, url:'https://www.facebook.com/messages/t/' + item.threadId + '/',
+    buyer:item.buyer, listing:item.listing, messages:messages, lastAt:lastAt, lastFrom:lastFrom, status:status
+  };
+  if (buyerReopened) Object.assign(updates, {done:false, doneAt:0, doneBy:''});
+  if (changedTail && old.note) updates.note = '';
+  if (!old.createdAt) updates.createdAt = now;
+  var changed = Object.keys(updates).some(function(k){
+    if (k === 'messages') {
+      var previous = old.messages || [];
+      return previous.length !== messages.length || previous.some(function(m,i) {
+        return m.from !== messages[i].from || mpAt(m) !== mpAt(messages[i]) || m.text !== messages[i].text;
+      });
+    }
+    return old[k] !== updates[k];
+  });
+  if (!changed) return null;
+  updates.syncedAt = now; updates.updatedAt = now;
+  return updates;
+}
+async function storeMarketplaceThread(item) {
+  var url = BASE + '/ns_mp_threads/t' + item.threadId + '?key=' + KEY;
+  for (var attempt = 0; attempt < 3; attempt++) {
+    var read = await fetch(url, {cache:'no-store'});
+    if (!read.ok && read.status !== 404) throw new Error('Reading the thread failed (' + read.status + ').');
+    var raw = read.ok ? await read.json() : null;
+    var changes = mergeMarketplaceThread(raw ? docToObj(raw) : {}, item, Date.now());
+    if (!changes) return false;
+    var query = new URLSearchParams();
+    query.set(raw ? 'currentDocument.updateTime' : 'currentDocument.exists', raw ? raw.updateTime : 'false');
+    var fields = {};
+    Object.keys(changes).forEach(function(k){ fields[k] = tv(changes[k]); query.append('updateMask.fieldPaths',k); });
+    var saved = await fetch(url + '&' + query.toString(), {method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:fields})});
+    if (saved.ok) return true;
+    var detail = await saved.json().catch(function(){ return {}; });
+    if (!['FAILED_PRECONDITION','ALREADY_EXISTS','ABORTED','NOT_FOUND'].includes((detail.error || {}).status))
+      throw new Error('Saving the thread failed (' + saved.status + ').');
+  }
+  throw new Error('The thread changed during import. Try the batch again.');
+}
+async function importMarketplaceBatch() {
+  var result = $('mp-result'), button = $('mp-import'), box = $('mp-batch'), saved = 0, same = 0;
+  button.disabled = true;
+  try {
+    var input = JSON.parse(box.value);
+    if (!Array.isArray(input) || !input.length) throw new Error('Paste a list of conversations.');
+    var batch = input.map(validateMarketplaceThread);
+    for (var item of batch) {
+      if (await storeMarketplaceThread(item)) saved++; else same++;
+      result.textContent = 'Checked ' + (saved + same) + ' of ' + batch.length;
+    }
+    box.value = '';
+    result.textContent = 'Imported ' + saved + ' · Already current ' + same;
+    await load();
+  } catch (error) {
+    result.textContent = 'Imported ' + saved + ' before stopping. ' + error.message;
+  } finally { button.disabled = false; }
+}
+
 async function mpSet(id, what){
   if (!who) { toast('Pick "Acting as" first', '#c04040'); $('who').focus(); return; }
   var t = MP.filter(function(x){ return x._id === id; })[0]; if (!t) return;
@@ -432,7 +536,12 @@ function render(){
     var acts = [];
     if (x.toolLink) acts.push('<a href="' + x.toolLink + '">' + (x.cls === 'owing' ? '💰 Take payment' : '🧾 Open in tool') + '</a>');
     if (x.link) acts.push('<a href="' + esc(x.link) + '" target="_blank">✉️ Open message</a>');
-    if (x.email) acts.push('<a href="mailto:' + esc(x.email) + (x.ref ? '?subject=' + encodeURIComponent('Norwood Supply — ' + x.ref) : '') + '">✉️ Email</a>');
+    if (x.po) {
+      var params = new URLSearchParams({view:'cm', fs:'1', to:x.email || '', su:'Norwood Supply — ' + x.ref,
+        body:'Hi,\n\nCould you confirm receipt of PO ' + x.ref + ' and let us know the expected delivery date?\n\nThank you,\nNorwood Supply'});
+      if (who === 'Lance') params.set('authuser', 'lance087@gmail.com');
+      acts.push('<a href="https://mail.google.com/mail/?' + esc(params.toString()) + '" target="_blank" rel="noopener">✉️ Email in Gmail</a>');
+    } else if (x.email) acts.push('<a href="mailto:' + esc(x.email) + (x.ref ? '?subject=' + encodeURIComponent('Norwood Supply — ' + x.ref) : '') + '">✉️ Email</a>');
     if (x.phone) { acts.push('<a href="' + telHref(x.phone) + '">📞 Call</a>'); acts.push('<a href="' + smsHref(x.phone) + '">💬 Text</a>'); }
     acts.push('<button onclick="logFor(' + JSON.stringify(x.who).replace(/"/g, '&quot;') + ',' + JSON.stringify(x.phone || '').replace(/"/g, '&quot;') + ',' + JSON.stringify(x.ref || '').replace(/"/g, '&quot;') + ')">＋ Log</button>');
     acts.push('<button class="done" onclick="markDone(\'' + x.k + '\')">✓ Done</button>');
@@ -510,9 +619,10 @@ document.querySelectorAll('#range button').forEach(function(b){ if (b.dataset.r 
 document.querySelectorAll('.pill').forEach(function(p){ p.onclick = function(){ document.querySelector('.pill.on').classList.remove('on'); p.classList.add('on'); filter = p.dataset.f; render(); }; });
 $('search').oninput = function(){ render(); };
 $('mp-search').oninput = function(){ MP_SHOW = this.value ? 999 : 8; renderMP(); };
-document.querySelectorAll('.mpt').forEach(function(x){ x.onclick = function(){ mpTab = x.dataset.t; MP_SHOW = 8; try { localStorage.setItem('ns_act_mptab', mpTab); } catch (e) {} renderMP(); }; });
+document.querySelectorAll('.mpt').forEach(function(x){ x.onclick = function(){ mpTab = x.dataset.t; MP_SHOW = 8; try { localStorage.setItem('ns_act_mptab_v2', mpTab); } catch (e) {} renderMP(); }; });
 document.querySelector('.pill[data-f="marketplace"]').addEventListener('click', function(){ $('mp-panel').scrollIntoView({ behavior: 'smooth' }); });
 $('logm').onclick = function(e){ if (e.target === this) closeLog(); };
+$('mp-import').onclick = importMarketplaceBatch;
 load();
 setInterval(load, 5 * 60 * 1000);
 </script>
