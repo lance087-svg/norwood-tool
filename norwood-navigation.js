@@ -102,3 +102,10 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mo
  }
  if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mount();
 })(window);
+
+/* Invoice and statement delivery history for the counter. */
+(function () {
+  var script = document.createElement('script');
+  script.src = 'norwood-invoice-mail.js?v=20261209-invoice-mail';
+  document.head.appendChild(script);
+})();
