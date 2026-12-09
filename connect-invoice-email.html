@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connect invoice email | Norwood Supply</title>
+<style>
+:root { color-scheme:light; font: 16px/1.5 system-ui,sans-serif; color:#182b40; background:#f6f3ec }
+* {box-sizing:border-box} body {margin:0} header {background:#182b40;color:white;padding:20px max(24px,calc((100vw - 560px)/2));font-weight:750}
+main {max-width:600px;margin:42px auto;padding:0 20px} section {background:white;border:1px solid #d9d6cc;border-radius:12px;padding:clamp(20px,4vw,36px)}
+h1 {font-size:clamp(24px,5vw,32px);line-height:1.2;margin:0 0 16px}
+label {display:block;font-weight:650;margin:16px 0 4px} input {font:inherit;max-width:100%;width:100%;padding:10px;border:1px solid #8896a3;border-radius:5px}
+button,.link {display:inline-block;font:inherit;font-weight:650;padding:10px 16px;margin-top:14px;background:#204f78;color:white;border:0;border-radius:5px;cursor:pointer;text-decoration:none} button:disabled {opacity:.6}
+.secondary {background:none;color:#204f78;text-decoration:underline;padding:4px}
+#status:empty {display:none} [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>Norwood Supply</header>
+<main><section>
+<h1>Connect invoice email</h1>
+<p id="intro">Use the work browser where you confirm invoices.</p>
+<p id="status" role="status" aria-live="polite">Checking your setup link…</p>
+<form id="request" hidden><label for="address">Your work email</label><input id="address" type="email" autocomplete="email" required><button>Email me a code</button></form>
+<form id="verify" hidden><label for="code">Code from the office email</label><input id="code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="10"><button>Connect this browser</button> <button id="change" class="secondary" type="button">Request another code</button></form>
+<a id="done" class="link" hidden href="./?b=20261209-invoice-mail">Open pricing tool</a>
+</section></main>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const status = msg => { byId('status').textContent = msg; };
+const setting = 'ns_invoice_mail_device';
+let endpoint, email;
+async function office(action, details) {
+  const response = await fetch(endpoint, {
+    method:'POST', credentials:'omit', referrerPolicy:'no-referrer',
+    headers:{'Content-Type':'text/plain;charset=UTF-8'}, body:JSON.stringify({action,...details})
+  });
+  if (!response.ok) throw Error('The office service could not be reached. Please try again.');
+  const result = await response.json();
+  if (!result.ok) throw Error(result.error || 'The office could not complete this request.');
+  return result;
+}
+function connected() {
+  byId('intro').hidden=true; byId('request').hidden=true; byId('verify').hidden=true;
+  status('Automatic invoice email is on for this browser. In the pricing tool, choose Invoices → Invoice email history to see sent copies and document views.');
+  byId('done').hidden=false;
+}
+async function start() {
+  const id=location.hash.slice(1);
+  if (!/^[A-Za-z0-9_-]{30,150}$/.test(id)) throw Error('Open the complete setup link from your Norwood email.');
+  const url='https://script.google.com/macros/s/'+id+'/exec';
+  const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url));
+  const digest=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+  if(digest!=='047c1a84d20ea2c64ac91184ded32c2e8086c1398281b061e45d3772e0c7346f') throw Error('Open the setup link sent by Norwood Supply.');
+  endpoint=url;
+  let current;
+  try {current=JSON.parse(localStorage.getItem(setting));}catch(e){}
+  if(current && current.url===url && /^[a-f0-9]{64}$/.test(current.device)){
+    try { await office('ping',{device:current.device}); connected(); return; } catch(e){}
+  }
+  status(''); byId('request').hidden=false;
+}
+byId('request').onsubmit=async e=>{
+  e.preventDefault(); const button=e.target.querySelector('button');button.disabled=true;
+  email=byId('address').value.trim().toLowerCase();status('Requesting your code…');
+  try {
+    await office('staffSetupRequest',{email});
+    byId('request').hidden=true;byId('verify').hidden=false;byId('code').value='';byId('code').focus();
+    status('Check '+email+' for “Your Norwood browser setup code.” The code is valid for 10 minutes.');
+  } catch(err){status(err.message);} finally {button.disabled=false;}
+};
+byId('change').onclick=()=>{byId('verify').hidden=true;byId('request').hidden=false;status('Allow a minute between code requests.');byId('address').focus();};
+byId('verify').onsubmit=async e=>{
+  e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;byId('change').disabled=true;
+  status('Connecting this browser…');
+  try {
+    const r=await office('staffSetupVerify',{email,code:byId('code').value.trim()});
+    if(typeof r.device!=='string' || !/^[a-f0-9]{64}$/.test(r.device)) throw Error('The office returned an incomplete connection.');
+    await office('ping',{device:r.device});
+    try {localStorage.setItem(setting,JSON.stringify({url:endpoint,device:r.device}));}
+    catch(e){throw Error('This browser could not save its connection. Use a regular work browser with site storage enabled and request a new code.');}
+    byId('code').value=''; connected();
+  }catch(err){status(err.message);}finally{button.disabled=false;byId('change').disabled=false;}
+};
+start().catch(err=>status(err.message));
+</script>
+</body></html>
