@@ -207,7 +207,12 @@ const json_ = x => ContentService.createTextOutput(JSON.stringify(x)).setMimeTyp
 function doPost(e) {
   try {
     const a=JSON.parse(e.postData.contents);
-    if (!a.device || a.device!==property_().getProperty('staff')) throw Error('Connect this staff device first.');
+    if (a.action==='staffSetupRequest') {
+      requestBillingSetupCode_(a.email);
+      return json_({ok:true});
+    }
+    if (a.action==='staffSetupVerify') return json_({ok:true,device:verifyBillingSetupCode_(a.email,a.code)});
+    if (!validBillingDevice_(a.device)) throw Error('Connect this staff device first.');
     if (a.action==='ping') return json_({ok:true,sender:BILLING_FROM});
     if (a.action==='queue') {
       const j=queueInvoice_(a);
@@ -267,3 +272,63 @@ function installNorwoodBilling() {
   if (!user || user !== norm_(Session.getEffectiveUser().getEmail()) || user !== BILLING_FROM) throw Error('Run setup as the office mailbox owner.');
   installBilling_();
 }
+
+function staffAllowed_(email) {
+  const entries = (property_().getProperty('billingSetupRecipients') || '').split(',');
+  return Boolean(email) && entries.some(item => item.trim().toLowerCase() === email);
+}
+
+function validBillingDevice_(value) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value)) return false;
+  const properties = property_();
+  if (value === properties.getProperty('staff')) return true;
+  const email = properties.getProperty('billingDevice.' + signature_(value,'staffDevice'));
+  return Boolean(email) && staffAllowed_(email);
+}
+
+function requestBillingSetupCode_(address) {
+  const email = recipient_(address);
+  if (!staffAllowed_(email)) return;
+  lock_(() => {
+    const properties = property_();
+    const key = 'billingCode.' + email;
+    const previous = JSON.parse(properties.getProperty(key) || '{}');
+    const now = Date.now();
+    const date = day_(now);
+    const count = previous.date === date ? previous.count : 0;
+    if (now - (previous.sent || 0) < 60000 || count >= 12) return;
+    const code = random_().slice(0,10).toUpperCase();
+    const challenge = {date, count:count+1, sent:now, attempts:0, hash:signature_(email+'|'+code,'staffCode')};
+    properties.setProperty(key, JSON.stringify(challenge));
+    const body = 'Your Norwood invoice email setup code is '+code+'. It expires in 10 minutes. Enter it on the Norwood setup page in your work browser. If you did not request it, you can ignore this email.';
+    GmailApp.sendEmail(email, 'Your Norwood browser setup code', body, {name:'Norwood Supply', replyTo:BILLING_FROM});
+  });
+}
+
+function verifyBillingSetupCode_(address, input) {
+  const email = recipient_(address);
+  const code = String(input || '').trim().toUpperCase();
+  const invalid = 'The code is invalid or expired. Check the latest email or request a new code.';
+  if (!staffAllowed_(email) || !/^[A-F0-9]{10}$/.test(code)) throw Error(invalid);
+  return lock_(() => {
+    const properties = property_();
+    const key = 'billingCode.' + email;
+    const challenge = JSON.parse(properties.getProperty(key) || '{}');
+    if (!challenge.hash || challenge.attempts >= 5 || Date.now() - challenge.sent >= 600000) throw Error(invalid);
+    if (challenge.hash !== signature_(email+'|'+code,'staffCode')) {
+      challenge.attempts++;
+      properties.setProperty(key, JSON.stringify(challenge));
+      throw Error(invalid);
+    }
+    const url = properties.getProperty('url');
+    if (!url || !url.endsWith('/exec')) throw Error('The office connection is unavailable.');
+    const device = random_();
+    delete challenge.hash;
+    const changes = {};
+    changes[key] = JSON.stringify(challenge);
+    changes['billingDevice.' + signature_(device,'staffDevice')] = email;
+    properties.setProperties(changes);
+    return device;
+  });
+}
+
