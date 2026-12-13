@@ -88,12 +88,12 @@ textarea{width:100%;min-height:300px;font-size:13px;line-height:1.45}
       </div>
       <textarea id="msg"></textarea>
       <div class="bar" style="margin-top:8px">
-        <button class="btn" id="bText">💬 Text</button>
-        <button class="btn" id="bShare">📲 Share + photos</button>
-        <button class="btn sec" id="bCopy">📋 Copy</button>
-        <button class="btn sec" id="bEmail">✉️ Email</button>
+        <button class="btn" id="bText" disabled>💬 Text</button>
+        <button class="btn" id="bShare" disabled>📲 Share + photos</button>
+        <button class="btn sec" id="bCopy" disabled>📋 Copy</button>
+        <button class="btn sec" id="bEmail" disabled>✉️ Email</button>
       </div>
-      <p class="mut">💬 Text sends words + a photo link. 📲 Share + photos attaches the pictures (phone or tablet).</p>
+      <p class="mut">💬 Long lists use a link to photos, prices and availability. 📲 Share + photos attaches the pictures (phone or tablet).</p>
     </div>
   </div>
 </section>
@@ -215,7 +215,12 @@ function buildMsg(){
   L.push((ticked.length?'Selected photos and availability: ':'Photos + live list: ')+link);
   L.push('Text (904) 403-5261 to request a hold or call (904) 768-6818. Please wait for our confirmation.');
   L.push('Norwood Supply · 6200 Norwood Ave, Jacksonville');
-  $('msg').value=L.join('\n');
+  // Keep the hold number and the inventory link intact in a phone draft.
+  var text=L.join('\n');
+  if(encodeURIComponent(text).length>1700){
+    text=[L[0],items.length+' listings. Open the link below for photos, prices and current availability.'].concat(L.slice(-3)).join('\n');
+  }
+  $('msg').value=text;
 }
 // reset "edited" when the selection or filter changes so the preview follows
 ['slist','sq'].forEach(function(id){$(id).addEventListener('input',function(){msgEdited=false},true);$(id).addEventListener('change',function(){msgEdited=false;buildMsg()},true)});
@@ -237,8 +242,8 @@ $('bShare').onclick=function(){
     return navigator.share({title:'Norwood Supply — In Stock',text:t});
   }).catch(function(){});
 };
-$('bText').onclick=function(){var ph=$('cphone').value.replace(/\D/g,'');var t=$('msg').value;var sep=/iPhone|iPad|Mac/.test(navigator.userAgent)?'&':'?';location.href='sms:'+(ph?(ph.length===10?'+1':'')+ph:'')+sep+'body='+encodeURIComponent(t)};
-$('bEmail').onclick=function(){location.href='mailto:?subject='+encodeURIComponent('Norwood Supply — doors in stock')+'&body='+encodeURIComponent($('msg').value)};
+$('bText').onclick=function(){var ph=$('cphone').value.replace(/\D/g,'');var t=$('msg').value;if(encodeURIComponent(t).length>1800){toast('Long message. Choose fewer items or copy the message into your app.');return}var sep=/iPhone|iPad|Mac/.test(navigator.userAgent)?'&':'?';location.href='sms:'+(ph?(ph.length===10?'+1':'')+ph:'')+sep+'body='+encodeURIComponent(t)};
+$('bEmail').onclick=function(){if(encodeURIComponent($('msg').value).length>1800){toast('Long message. Choose fewer items or copy the message into your app.');return}location.href='mailto:?subject='+encodeURIComponent('Norwood Supply — doors in stock')+'&body='+encodeURIComponent($('msg').value)};
 
 // ═════════ RECOUNT LIST ═════════
 function verifiedAt(d){var t=d.countedAt||d.lastAt||'';var ms=Date.parse(t);return isNaN(ms)?0:ms}
