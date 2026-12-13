@@ -49,8 +49,10 @@
     if(chart.children.length)render();
   }
   function setup(){
-    const lookup=document.getElementById('sod-lookup');
-    if(lookup && !document.getElementById('ns-entry-retail')){
+    // The vendor lookup moves to a separate window. Keep this reference with the door fields.
+    const category=document.querySelector('#sodoor-modal .modal #sod-category');
+    const grid=category && category.closest('.fg')?.parentElement;
+    if(grid && grid.closest('#sodoor-modal') && !document.getElementById('ns-entry-retail')){
       const help=document.createElement('details');
       help.id='ns-entry-retail';help.style.cssText='padding:12px;margin-bottom:12px;border:1px solid #c5d9df;border-radius:8px;background:#f5fbfd';
       help.innerHTML='<summary style="cursor:pointer;font-weight:700;color:#134570">Fiberglass entry door prices &amp; upgrades</summary>'+
@@ -59,7 +61,7 @@
         [['Six-panel',229],['Clear half-lite',289],['Craftsman clear',349]].map(([name,p])=>'<tr><td style="text-align:left">'+name+'</td>'+[0,60,100,160].map(d=>'<td>$'+(p+d)+'</td>').join('')+'</tr>').join('')+
         '</tbody></table></div><p style="font-size:13px;margin:10px 0">Clear half-lite stock width is 32″ (2/8). Confirm 36″ (3/0) and other widths. Reference only. Check the final quote price before sending.</p>'+
         '<a href="https://www.norwoodsupply.com/special-order.html?style=six" target="_blank" rel="noopener">Open customer comparison ↗</a>';
-      lookup.before(help);
+      grid.before(help);
     }
     if(!document.querySelector('.so-summary'))addDetail();
   }
