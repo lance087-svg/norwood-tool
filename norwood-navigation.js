@@ -109,3 +109,10 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mo
   script.src = 'norwood-invoice-mail.js?v=20261209-invoice-mail';
   document.head.appendChild(script);
 })();
+
+/* Retail reference and report-only special order detail. */
+(function(){
+  var script = document.createElement('script');
+  script.src = 'norwood-special-order-report.js?v=20261213a';
+  document.head.appendChild(script);
+})();
