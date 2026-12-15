@@ -116,6 +116,21 @@ textarea{min-height:70px;resize:vertical}
 .seedn{font-size:11.5px;color:#8B6914;background:#fdf6e3;border-radius:5px;padding:6px 8px;margin:6px 0}
 @media(max-width:640px){.main{padding:12px 12px 60px}.ev .time{width:64px}.header{padding:8px 12px}.hctl{margin-left:0;width:100%}.chips{display:none}.kpi .n{font-size:18px}}
 @media print{.header,.filters,.acts,.btn{display:none!important}.main{padding:0}.grp{break-inside:avoid}}
+.mpc .follow-btn,.acts .follow-btn{background:#eaf4fd;color:#164b98;border:1px solid #afcaeb}
+.mpc .follow-btn{display:block;margin:6px 0 0 auto;padding:5px 9px}
+.follow-btn:hover,.acts .follow-btn:hover,#fu-options [aria-pressed=true],#fu-chat{background:#1a56b3;color:white}
+#follow{margin:auto;border:0;border-radius:12px;color:#1a2438;width:min(480px,94vw);max-height:92dvh;box-shadow:0 15px 65px #101a3133}
+#follow::backdrop{background:#101a3180}
+#fu-title{font-size:17px}
+#follow .pb{padding:18px;overflow-wrap:anywhere}
+#fu-about,#fu-tip{font-size:13px;line-height:1.45;color:#526178;margin-top:5px}
+#fu-options,.fu-actions{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 12px}
+#follow .btn{padding:9px 11px;text-decoration:none}
+#follow label{font-size:13px;font-weight:600}
+#fu-text{width:100%;font-size:15px;line-height:1.45;margin-top:5px}
+#fu-text:focus{outline:2px solid #2980d4}
+#follow :disabled,#follow [aria-disabled=true]{opacity:.5;cursor:default}
+#fu-retry{font-size:13px;color:#164b98}
 </style>
 </head>
 <body>
@@ -204,6 +219,28 @@ textarea{min-height:70px;resize:vertical}
   </div>
 </div>
 <div class="toast" id="toast"></div>
+
+<dialog id="follow" aria-labelledby="fu-title">
+  <div class="ph"><h2 id="fu-title">Follow up</h2><button type="button" class="btn btn-w" id="fu-close">Close</button></div>
+  <div class="pb">
+    <strong id="fu-name"></strong>
+    <div id="fu-about"></div>
+    <div id="fu-options" role="group" aria-label="Choose a reminder">
+      <button class="btn btn-w">Check in</button>
+      <button class="btn btn-w">Any questions?</button>
+      <button class="btn btn-w">Move forward</button>
+    </div>
+    <label for="fu-text">Message</label>
+    <textarea id="fu-text" rows="4"></textarea>
+    <div class="fu-actions">
+      <a class="btn btn-g" id="fu-sms">Text</a>
+      <button class="btn btn-p" id="fu-chat">Copy &amp; open Messenger</button>
+      <button class="btn btn-w" id="fu-copy">Copy message</button>
+    </div>
+    <div role="status" id="fu-tip"></div>
+    <a id="fu-retry" target="_blank" rel="noopener noreferrer" hidden>Open Messenger</a>
+  </div>
+</dialog>
 
 <script>
 // ── Firestore REST (same project as the tool) ────────────────────────────────
@@ -363,6 +400,93 @@ function buildMP(b){
   });
   EVENTS.sort(function(a, b){ return b.at - a.at; });
 }
+// Drafts stay in this dialog. Opening a messaging app is not proof of delivery.
+function followButton(kind, id) {
+  return '<button type="button" class="btn follow-btn" data-follow="' + kind + '" data-key="' + esc(id) + '">Follow up</button>';
+}
+function followDrafts(item, quote) {
+  var first = String(item.buyer || '').trim().split(/\s+/)[0];
+  var hello = !quote && /^[\p{L}'’-]{2,25}$/u.test(first) && !/^(buyer|unknown|customer)$/i.test(first) ? 'Hi ' + first + '!' : 'Hi!';
+  var intro = hello + ' This is Norwood Supply. ';
+  var subject = quote ? 'your quote' + (item.ref ? ' ' + item.ref : '') : 'your project';
+  return [
+    intro + 'Just checking in on ' + subject + '. Are you still interested?',
+    intro + 'Is there anything I can clear up about ' + (quote ? subject : 'pricing, sizes, or availability') + '?',
+    intro + 'Would you like to move forward with ' + subject + ', or should I check back later?'
+  ];
+}
+function followNumber(value) {
+  var n = String(value || '').replace(/[\s().-]/g, '');
+  if (/^1?\d{10}$/.test(n)) return '+1' + n.slice(-10);
+  return /^\+[1-9]\d{7,14}$/.test(n) ? n : '';
+}
+function followChat(item) {
+  var match = /^https:\/\/(?:www\.)?facebook\.com\/messages\/t\/(\d{5,25})\/?(?:[?#].*)?$/.exec(item.url || '');
+  var id = item.threadId || (match && match[1]) || String(item._id || '').replace(/^t(?=\d)/,'');
+  return /^\d{5,25}$/.test(id) ? 'https://www.facebook.com/messages/t/' + id + '/' : '';
+}
+function openFollow(item, quote) {
+  var dialog = $('follow'), box = $('fu-text'), tip = $('fu-tip'), sms = $('fu-sms');
+  var copy = $('fu-copy'), chat = $('fu-chat'), retry = $('fu-retry');
+  var phone = followNumber(item.phone), url = quote ? '' : followChat(item);
+  var drafts = followDrafts(item, quote), options = $('fu-options').querySelectorAll('button');
+  $('fu-name').textContent = (quote ? item.who : item.buyer) || 'Customer';
+  $('fu-about').textContent = [quote ? item.title : item.listing, phone ? item.phone : 'No saved text number'].filter(Boolean).join(' · ');
+  sms.hidden = !phone;
+  chat.hidden = !url;
+  if (url) retry.href = url; else retry.removeAttribute('href');
+  function update() {
+    var message = box.value.trim();
+    copy.disabled = chat.disabled = !message;
+    sms.setAttribute('aria-disabled', String(!message));
+    if (phone && message) sms.href = 'sms:' + phone + '?body=' + encodeURIComponent(message);
+    else sms.removeAttribute('href');
+    retry.hidden = true;
+    tip.textContent = url ? 'Paste the copied message in Messenger, then press Send.' :
+      phone ? 'Review and send in your texting app. If it doesn’t open, copy the message instead.' :
+      'Copy the message and paste it into the customer’s conversation.';
+  }
+  function choose(i) {
+    options.forEach(function(b,j){ b.setAttribute('aria-pressed', String(i === j)); });
+    box.value = drafts[i];
+    update();
+  }
+  options.forEach(function(b,i){ b.onclick = function(){ choose(i); }; });
+  box.oninput = update;
+  sms.onclick = function(){ tip.textContent = 'Press Send in your texting app. If it didn’t open, use Copy message.'; };
+  async function copyDraft(openChat) {
+    var message = box.value.trim();
+    if (!message) return;
+    try {
+      await navigator.clipboard.writeText(message);
+    } catch (err) {
+      box.focus(); box.select();
+      tip.textContent = 'Copy the selected message manually, then paste it in the conversation.';
+      retry.hidden = !url;
+      return;
+    }
+    tip.textContent = 'Copied. Paste into the conversation and press Send.';
+    if (openChat) {
+      retry.hidden = false;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  }
+  chat.onclick = function(){ copyDraft(true); };
+  copy.onclick = function(){ copyDraft(false); };
+  choose(0);
+  dialog.showModal();
+}
+$('fu-close').onclick = function(){ $('follow').close(); };
+document.addEventListener('click', function(e){
+  var b = e.target.closest('button[data-follow]');
+  if (!b) return;
+  e.preventDefault();
+  var quote = b.dataset.follow === 'quote';
+  var item = quote ? NEEDS.find(function(x){ return x.cls === 'quote' && x.k === b.dataset.key; }) :
+    MP.find(function(t){ return t._id === b.dataset.key && mpStatus(t) !== 'closed'; });
+  if (item) openFollow(item, quote);
+});
+
 function renderMP(){
   var s = key($('mp-search').value), cutClosed = Date.now() - 14 * 864e5;
   var cnt = { all: MP.length, need: 0, wait: 0, closed: 0 };
@@ -399,7 +523,7 @@ function renderMP(){
       + '<div class="ls">' + esc(t.listing || '') + (t.price ? ' · ' + esc(t.price) : '') + '</div>'
       + (t.note ? '<div class="nt">' + (st === 'need' ? '<b>Next: </b>' : '') + esc(t.note) + '</div>' : '') + doneLine
       + (lastLine ? '<div class="lst">' + esc(lastLine) + '</div>' : '') + '</div>'
-      + '<div class="ag">' + (t.lastAt ? ago(t.lastAt) : '') + '<br>' + (msgs.length ? msgs.length + ' msgs' : '') + '</div></summary>'
+      + '<div class="ag">' + (t.lastAt ? ago(t.lastAt) : '') + '<br>' + (msgs.length ? msgs.length + ' msgs' : '') + (st === 'closed' ? '' : followButton('mp', t._id)) + '</div></summary>'
       + '<div class="convo"><div class="bwrap">' + convo + '</div></div><div class="acts">' + acts.join('') + '</div></details>';
   }).join('') + (more > 0 ? '<div style="text-align:center;margin-top:6px"><button class="btn btn-w" onclick="MP_SHOW=999;renderMP()">Show ' + more + ' more</button></div>' : '');
   document.querySelectorAll('.mpc').forEach(function(d){ d.ontoggle = function(){ open[d.dataset.id] = d.open; try { sessionStorage.setItem('ns_mp_open', JSON.stringify(open)); } catch (e) {} if (d.open) { var c = d.querySelector('.convo'); c.scrollTop = c.scrollHeight; } }; });
@@ -534,6 +658,7 @@ function render(){
   var openSect = {}; try { openSect = JSON.parse(localStorage.getItem('ns_act_sect') || '{}'); } catch (e) {}
   var needHtml = function(x){
     var acts = [];
+    if (x.cls === 'quote') acts.push(followButton('quote', x.k));
     if (x.toolLink) acts.push('<a href="' + x.toolLink + '">' + (x.cls === 'owing' ? '💰 Take payment' : '🧾 Open in tool') + '</a>');
     if (x.link) acts.push('<a href="' + esc(x.link) + '" target="_blank">✉️ Open message</a>');
     if (x.po) {
