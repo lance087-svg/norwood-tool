@@ -129,7 +129,7 @@ function paidCopy_(a) {
     createJob_({key,paidId:s.id,version,to:s.email,account:account_(q),number:s.number,
       subject:'Norwood Supply paid invoice '+s.number,
       summary:'Paid in full · Payments '+money_(s.paid)+' · Balance due $0.00'},
-      frame_('Paid invoice '+s.number,invoiceBody_(s)));
+      invoiceDocument_(q,s));
     return {key};
   });
 }
@@ -144,7 +144,7 @@ function queueInvoice_(a) {
     const accounts=SpreadsheetApp.openById(property_().getProperty('ledger')).getSheetByName('Billing accounts');
     accounts.getRange(row_(accounts,s.id) || accounts.getLastRow()+1,1,1,2).setNumberFormat('@').setValues([[s.id,account_(q)]]);
     createJob_({key,to:s.email,account:account_(q),number:s.number,subject:'Norwood Supply invoice '+s.number,
-      summary:'Invoice total '+money_(s.total)+' · Balance due '+money_(s.balance)+' · '+status_(s)},frame_('Invoice '+s.number,invoiceBody_(s)));
+      summary:'Invoice total '+money_(s.total)+' · Balance due '+money_(s.balance)+' · '+status_(s)},invoiceDocument_(q,s));
     return publicStatus_(get_(ledger_(),key));
   });
 }

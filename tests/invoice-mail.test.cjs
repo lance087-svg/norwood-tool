@@ -7,7 +7,7 @@ const crypto=require('node:crypto');
 const src=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
 function fixture(){
   const ctx=vm.createContext({Intl,Date,console});
-  vm.runInContext(src('billing-service/Model.gs')+'\n'+src('billing-service/Service.gs'),ctx);
+  vm.runInContext(src('billing-service/Model.gs')+'\n'+src('billing-service/Invoice.gs')+'\n'+src('billing-service/Service.gs'),ctx);
   return ctx;
 }
 const customer={name:'Sample contact',co:'Example Homes',email:'buyer@example.test'};
@@ -91,7 +91,7 @@ test('paid copy checks synced payments and stays independent from the first emai
   const send={...req,...info,action:'paidCopy'};
   q.customer={...customer,name:'Changed'};assert.throws(()=>c.paidCopy_(send),/changed/);q.customer=customer;
   const first=c.paidCopy_(send);
-  assert.match(first.key,/^I-123-paid-/);assert.match(docs[0],/Paid in full/);assert.match(docs[0],/\$0\.00/);assert.doesNotMatch(docs[0],/29\.17|profit/);
+  assert.match(first.key,/^I-123-paid-/);assert.match(docs[0],/PAID IN FULL/);assert.match(docs[0],/\$0\.00/);assert.doesNotMatch(docs[0],/29\.17|profit/);
   assert.equal(rows[0].summary,'Unpaid');assert.throws(()=>c.paidCopy_(send),/changed/);
   assert.throws(()=>c.paidCopy_({...send,...c.paidCopy_(req)}),/pending/);
   rows[1].sentAt=123;rows[1].state='Sent';
@@ -111,4 +111,18 @@ test('paid copy frontend handles legacy payments, credits, missing email and par
   assert.throws(()=>request({...q,type:'quote'}));assert.throws(()=>request({...q,customer:{}}));
   q.paymentHistory=[{type:'net30',amount:100},{amount:100}];assert.throws(()=>request(q));
   q.returnsHistory=[{creditAmount:7.5}];assert.equal(request(q).email,customer.email);
+});
+
+test('future invoice and paid copies use the branded document with safe customer data',()=>{
+  const c=fixture(), q=invoice(999,'2026-12-15',{customer:{...customer,rep:'Lance',addr:'123 Example Rd',notes:'<script>alert(1)</script>'},paymentHistory:[{amount:25,method:'Cash',date:'Dec 15',notes:'private reference'}]});
+  const render=()=>c.invoiceDocument_(q,c.snapshot_(q));
+  const html=render();
+  for(const term of ['NORWOOD SUPPLY','#DCEBF7','#c62828','Order Confirmation','DEPOSIT RECEIVED','BALANCE DUE $82.50','ns-document-seal','Payment History','Customer Signature','Hand: RH','&lt;script&gt;'])assert.ok(html.includes(term),term);
+  assert.doesNotMatch(html,/<script>|private reference|29\.17|20\.83|profit|cost/i);
+  assert.equal((html.match(/class="inv-banner"/g)||[]).length,1);
+  q.lines=Array.from({length:44},(_,i)=>({...q.lines[0],item:'Example '+i,description:'Example '+i}));
+  const multi=render();assert.equal((multi.match(/class="inv-page"/g)||[]).length,3);
+  assert.equal((multi.match(/INVOICE TOTAL/g)||[]).length,1);
+  assert.equal((multi.match(/class="inv-stamp /g)||[]).length,1);
+  q.lines[0].doorSpec={hand:'<img onerror=bad>'};assert.doesNotMatch(render(),/<img onerror/);
 });
