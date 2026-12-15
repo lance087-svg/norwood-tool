@@ -40,7 +40,7 @@ test('documents escape user input and reject multiple recipient addresses',()=>{
 });
 test('Gmail draft retries do not send a second copy and email opens are distinct from online views',()=>{
   const c=fixture(),store=new Map(),drafts=new Map(),sent=[],q=invoice(110,'2026-12-10');
-  const props={url:'https://example.test/exec',staff:'private',sign:'unit test secret'};
+  const props={url:'https://example.test/exec',staff:'a'.repeat(64),sign:'unit test secret'};
   c.PropertiesService={getScriptProperties:()=>({getProperty:k=>props[k]})};
   c.Utilities={getUuid:()=>crypto.randomUUID(),base64EncodeWebSafe:b=>Buffer.from(b).toString('base64url'),computeHmacSha256Signature:(m,k)=>crypto.createHmac('sha256',k).update(m).digest(),newBlob:()=>({getAs:()=>({setName:()=>({})})})};
   c.lock_=fn=>fn();c.ledger_=()=>({getLastRow:()=>1});c.get_=(_,k)=>store.has(k)?structuredClone(store.get(k)):null;c.put_=(_,j)=>store.set(j.key,structuredClone(j));
@@ -58,7 +58,7 @@ test('Gmail draft retries do not send a second copy and email opens are distinct
   c.doGet({parameter:{o:open}});assert.equal(store.get(j.key).opens,1);assert.equal(store.get(j.key).views,0);
   c.recordView(view,session);c.recordView(view,session);c.recordView(view,crypto.randomUUID());assert.equal(store.get(j.key).views,2);
   assert.ok(store.get(j.key).firstView<=store.get(j.key).lastView);
-  const preview=JSON.parse(c.doPost({postData:{contents:JSON.stringify({device:'private',action:'preview',key:j.key,part:'email'})}}));
+  const preview=JSON.parse(c.doPost({postData:{contents:JSON.stringify({device:'a'.repeat(64),action:'preview',key:j.key,part:'email'})}}));
   assert.ok(preview.ok);assert.doesNotMatch(preview.html,/\?o=|\?v=/);assert.equal(store.get(j.key).views,2);
   assert.equal(JSON.parse(c.doPost({postData:{contents:'{"action":"preview"}'}})).ok,false);
 });
