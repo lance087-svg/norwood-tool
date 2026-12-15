@@ -60,15 +60,76 @@
     const close=button('Close',()=>d.close());close.style.float='right';d.append(close,el('h2',title));
     d.addEventListener('close',()=>d.remove(),{once:true});document.body.append(d);d.showModal();return d;
   }
-  function connect(render) {
-    const d=modal('Connect invoice email'), field=el('input'),msg=el('p');
-    field.type='password';field.autocomplete='off';field.setAttribute('aria-label','Private device connection');
-    d.append(el('p','Paste the private device connection from the Setup sheet in Norwood billing delivery history.'),field,msg,button('Connect',async()=>{
-      const [url,device]=field.value.trim().split('|');
-      if(!endpoint.test(url) || !/^[a-f\d]{64}$/.test(device || '')){msg.textContent='Check the connection value on the Setup sheet.';return;}
-      try { await api({action:'ping'},{url,device});localStorage.setItem(deviceKey,JSON.stringify({url,device}));field.value='';d.close();render();flush(); }
+  async function connect(render, invitation='') {
+    const d=modal('Connect invoice email'), msg=el('p'), form=el('form');
+    msg.setAttribute('role','status');
+    const field=(title,type,autocomplete)=>{
+      const label=el('label',title), input=el('input');
+      input.type=type;input.autocomplete=autocomplete;input.required=true;
+      input.style.cssText='display:block;width:100%;box-sizing:border-box;padding:10px;margin:6px 0 12px;font-size:16px';
+      label.append(input);form.append(label);return input;
+    };
+    d.append(el('p','Connect this work browser once. Future invoice confirmations will email customers who have a billing email on file.'),form,msg);
+    const link=field('Norwood setup link from your invitation','url','off');
+    link.placeholder='Paste the link from “Connect invoice email on my browser”';
+    const email=field('Approved staff email','email','email');
+    const code=field('10-character code from your email','text','one-time-code');
+    code.maxLength=10;code.pattern='[A-Fa-f0-9]{10}';code.spellcheck=false;
+    code.parentElement.hidden=code.disabled=true;
+    const submit=button('Email me a code',null);submit.type='submit';
+    const reset=button('Change email or request another code',()=>{
+      verify(false);msg.textContent='Allow a minute between requests.';email.focus();
+    });
+    reset.hidden=true;form.append(submit,reset);
+    function verify(on){
+      email.readOnly=link.readOnly=on;
+      code.parentElement.hidden=code.disabled=reset.hidden=!on;
+      submit.textContent=on?'Connect this browser':'Email me a code';
+      code.value='';if(on)code.focus();
+    }
+    async function validated(id){
+      const invalid='Use the original Norwood invitation link. Look for “Connect invoice email in your Norwood pricing tool” in your email.';
+      if(!/^[\w-]{30,150}$/.test(id))throw Error(invalid);
+      const url='https://script.google.com/macros/s/'+id+'/exec';
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(url));
+      if(Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')!=='047c1a84d20ea2c64ac91184ded32c2e8086c1398281b061e45d3772e0c7346f')throw Error(invalid);
+      return url;
+    }
+    let url,address;
+    invitation=invitation || read('ns_mail_invite');
+    if(invitation){
+      submit.disabled=true;
+      try {url=await validated(invitation);link.parentElement.hidden=link.disabled=true;email.focus();
+        try{localStorage.setItem("ns_mail_invite",JSON.stringify(invitation));}catch(e){}}
       catch(e){msg.textContent=e.message;}
-    }));
+      finally{submit.disabled=false;}
+    }
+    form.onsubmit=async event=>{
+      event.preventDefault();if(submit.disabled)return;
+      submit.disabled=reset.disabled=true;
+      try {
+        if(code.disabled){
+          address=email.value.trim().toLowerCase();
+          if(!link.disabled){
+            const match=link.value.trim().match(/^https:\/\/lance087-svg\.github\.io\/norwood-tool\/connect-invoice-email\.html#([\w-]+)$/);
+            url=await validated(match?.[1] || '');
+          }
+          msg.textContent='Requesting your code…';
+          await api({action:'staffSetupRequest',email:address},{url});
+          email.value=address;verify(true);
+          msg.textContent='If '+address+' is approved, check your inbox for “Your Norwood browser setup code.” It expires in 10 minutes.';
+        } else {
+          msg.textContent='Connecting…';
+          const {device}=await api({action:'staffSetupVerify',email:address,code:code.value.trim().toUpperCase()},{url});
+          if(typeof device!=='string'||!/^[a-f0-9]{64}$/.test(device))throw Error('The office returned an incomplete connection.');
+          await api({action:'ping'},{url,device});
+          if(!d.open)return;
+          localStorage.setItem(deviceKey,JSON.stringify({url,device}));
+          code.value='';d.close();render();flush();
+        }
+      }catch(e){msg.textContent=e.message;}
+      finally{submit.disabled=reset.disabled=false;}
+    };
   }
   const when=n=>n ? new Date(n).toLocaleString('en-US',{timeZone:'America/New_York'}) : '—';
   async function preview(key,part) {
@@ -132,6 +193,11 @@
     d.append(controls,results);load();
   }
   function install() {
+    const setup=window.location?.hash.match(/^#invoice-setup=([\w-]+)$/);
+    if(setup){
+      window.history.replaceState(window.history.state,'',window.location.pathname+window.location.search);
+      if(config())deliveryLog();else connect(deliveryLog,setup[1]);
+    }
     const bar=$('invoice-view')?.querySelector('.no-print');
     if(bar && !$('ns-invoice-email')) {
       const b=button('Invoice email',history);b.id='ns-invoice-email';bar.append(b);
