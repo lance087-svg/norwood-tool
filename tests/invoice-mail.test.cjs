@@ -75,3 +75,40 @@ test('confirmation, cancellation and reopening use different front-end paths',as
   storage.ns_invoice_mail_device=JSON.stringify({url:'https://script.google.com/macros/s/deployment/exec',device:'a'.repeat(64)});
   click('#ns-inv-ok');assert.equal(JSON.parse(storage['ns_invoice_mail_pending.11']).ready,true);
 });
+
+test('paid copy checks synced payments and stays independent from the first email',()=>{
+  const c=fixture(),q=invoice(123,'2026-12-15'),rows=[{key:'I-123',state:'Sent',summary:'Unpaid'}],docs=[];
+  const sheet={getLastRow:()=>rows.length+1,getRange:()=>({getValues:()=>rows.map(x=>[JSON.stringify(x)])})};
+  c.invoice_=()=>q;c.ledger_=()=>sheet;c.lock_=fn=>fn();c.signature_=s=>crypto.createHash('sha256').update(s).digest('hex');
+  c.Utilities={getUuid:()=>crypto.randomUUID()};c.createJob_=(j,doc)=>{rows.push({...j,state:'Queued'});docs.push(doc)};
+  const req={id:123,number:q.quoteNum,email:customer.email,total:10750,action:'paidInfo'};
+  assert.throws(()=>c.paidCopy_(req),/zero balance/);
+  q.paymentHistory=[{amount:12},{type:'net30',amount:107.5}];
+  assert.throws(()=>c.paidCopy_(req),/zero balance/);
+  q.paymentHistory.push({amount:95.5});
+  assert.throws(()=>c.paidCopy_({...req,email:'wrong@example.test'}),/billing email/);
+  const info=c.paidCopy_(req);
+  const send={...req,...info,action:'paidCopy'};
+  q.customer={...customer,name:'Changed'};assert.throws(()=>c.paidCopy_(send),/changed/);q.customer=customer;
+  const first=c.paidCopy_(send);
+  assert.match(first.key,/^I-123-paid-/);assert.match(docs[0],/Paid in full/);assert.match(docs[0],/\$0\.00/);assert.doesNotMatch(docs[0],/29\.17|profit/);
+  assert.equal(rows[0].summary,'Unpaid');assert.throws(()=>c.paidCopy_(send),/changed/);
+  assert.throws(()=>c.paidCopy_({...send,...c.paidCopy_(req)}),/pending/);
+  rows[1].sentAt=123;rows[1].state='Sent';
+  const again=c.paidCopy_({...send,...c.paidCopy_(req)});assert.notEqual(again.key,first.key);
+  c.get_=(_,k)=>rows.find(r=>r.key===k);c.put_=()=>{};
+  q.paymentHistory=[];c.dispatchOne_(again.key);assert.equal(rows[2].state,'Cancelled');
+  q.amountPaid=107.5;q.removed=true;assert.throws(()=>c.paidCopy_(req),/saved invoice/);
+  const post=payload=>JSON.parse(c.doPost({postData:{contents:JSON.stringify(payload)}}));
+  c.ContentService={MimeType:{JSON:'json'},createTextOutput:text=>({setMimeType:()=>text})};
+  assert.equal(post(req).ok,false);assert.equal(post(send).ok,false);
+});
+test('paid copy frontend handles legacy payments, credits, missing email and partial invoices',()=>{
+  const ctx={document:{readyState:'loading',addEventListener(){}},window:{}};
+  vm.runInNewContext(src('norwood-invoice-mail.js').replace('  function history() {','  window.request=paidRequest; function history() {'),ctx);
+  const q=invoice(123,'2026-12-15',{amountPaid:107.5}),request=ctx.window.request;
+  assert.equal(request(q).total,10750);
+  assert.throws(()=>request({...q,type:'quote'}));assert.throws(()=>request({...q,customer:{}}));
+  q.paymentHistory=[{type:'net30',amount:100},{amount:100}];assert.throws(()=>request(q));
+  q.returnsHistory=[{creditAmount:7.5}];assert.equal(request(q).email,customer.email);
+});

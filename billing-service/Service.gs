@@ -104,6 +104,35 @@ function createJob_(j,html) {
   const file = DriveApp.getFolderById(property_().getProperty('folder')).createFile(j.key+'.html',html,MimeType.HTML);
   put_(sheet,Object.assign(j,{file:file.getId(),state:'Queued',created:Date.now(),views:0,opens:0}));
 }
+function paidVersion_(s) {
+  return signature_(JSON.stringify(s),'paidCopy');
+}
+function paidCopy_(a) {
+  return lock_(() => {
+    const q=invoice_(a.id);
+    if (!q || q.removed || q.type!=='invoice' || String(q.id)!==String(a.id) || q.quoteNum!==a.number)
+      throw Error('Open the saved invoice again after it syncs.');
+    const s=snapshot_(q);
+    if (s.balance || !(s.total>0 && s.paid>0) || s.total!==a.total)
+      throw Error('Check the saved payment and total. A paid copy requires a payment and a zero balance.');
+    if (!s.email || s.email!==recipient_(a.email))
+      throw Error('Check the billing email, save the invoice and wait for it to sync.');
+    const sheet=ledger_(), prefix='I-'+s.id+'-paid-';
+    const rows=sheet.getLastRow()-1;
+    const copies=rows ? sheet.getRange(2,2,rows,1).getValues().map(r=>JSON.parse(r[0])).filter(j=>j.key.startsWith(prefix)) : [];
+    const last=copies[copies.length-1], version=paidVersion_(s);
+    const previous=last ? last.key : '';
+    if (a.action==='paidInfo') return {ok:true,previous,version,to:s.email,paid:money_(s.paid),last:publicStatus_(last)};
+    if (a.previous!==previous || a.version!==version) throw Error('This invoice or its delivery history changed. Reopen Send Paid Copy to check it.');
+    if (last && !last.sentAt && last.state!=='Cancelled') throw Error('A paid copy is pending. Check Invoice email history first.');
+    const key=prefix+Utilities.getUuid();
+    createJob_({key,paidId:s.id,version,to:s.email,account:account_(q),number:s.number,
+      subject:'Norwood Supply paid invoice '+s.number,
+      summary:'Paid in full · Payments '+money_(s.paid)+' · Balance due $0.00'},
+      frame_('Paid invoice '+s.number,invoiceBody_(s)));
+    return {key};
+  });
+}
 function queueInvoice_(a) {
   const q = invoice_(a.id);
   if (!q) throw Error('Waiting for this invoice to sync.');
@@ -157,8 +186,11 @@ function dispatchOne_(key) {
     const sheet = ledger_(), j=get_(sheet,key);
     if (!j || j.sentAt || j.state==='Cancelled' || j.state==='Needs review') return;
     try {
-      if (j.key.startsWith('I-') && !j.draft) {
-        const q = invoice_(key.slice(2));
+      if (j.key.startsWith('I-') && (!j.draft || j.paidId)) {
+        const q = invoice_(j.paidId || key.slice(2));
+        if (j.paidId && (!q || q.removed || q.type!=='invoice' || paidVersion_(snapshot_(q))!==j.version)) {
+          j.state=j.draft?'Needs review':'Cancelled'; j.error='Invoice changed. Check payment and delivery before sending.'; put_(sheet,j); return;
+        }
         if (!q || q.removed || q.type!=='invoice' || recipient_((q.customer||{}).email)!==j.to) {
           j.state='Cancelled'; j.error='Invoice removed or billing email changed.'; put_(sheet,j); return;
         }
@@ -214,6 +246,12 @@ function doPost(e) {
     if (a.action==='staffSetupVerify') return json_({ok:true,device:verifyBillingSetupCode_(a.email,a.code)});
     if (!validBillingDevice_(a.device)) throw Error('Connect this staff device first.');
     if (a.action==='ping') return json_({ok:true,sender:BILLING_FROM});
+    if (a.action==='paidInfo' || a.action==='paidCopy') {
+      const result=paidCopy_(a);
+      if (a.action==='paidInfo') return json_(result);
+      dispatchOne_(result.key);
+      return json_({ok:true,job:publicStatus_(get_(ledger_(),result.key))});
+    }
     if (a.action==='queue') {
       const j=queueInvoice_(a);
       if(j.state==='Queued') dispatchOne_(j.key);

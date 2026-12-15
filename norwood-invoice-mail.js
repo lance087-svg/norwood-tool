@@ -146,21 +146,103 @@
     if(j.sentAt)b.append(el('p','Estimated email opens: '+j.opens+' · Last: '+when(j.lastOpen)),el('p','Online document views: '+j.views+' · First: '+when(j.firstView)+' · Latest: '+when(j.lastView)),button('View sent email',()=>preview(j.key,'email')),button('View document copy',()=>preview(j.key,'document')));
     return b;
   }
+  function savedInvoice(id) {
+    const match=q=>q && String(q.id)===String(id);
+    const q=(window.getSavedQuotesRaw?.() || []).find(match) || (window.__nsCloudAll || []).find(match);
+    return q && q.type==='invoice' && !q.removed ? q : null;
+  }
+  function paidRequest(q) {
+    if(!q || q.removed || q.type!=='invoice')throw Error('Open a saved invoice first.');
+    const cents=n=>Math.round(Number(n || 0)*100);
+    const h=q.paymentHistory || [];
+    const paid=cents(h.length?h.reduce((n,p)=>n+(p.type==='net30'?0:Number(p.amount || 0)),0):q.amountPaid);
+    const credits=cents((q.returnsHistory || []).reduce((n,r)=>n+Number(r.creditAmount || 0),0));
+    const total=cents(q.grand);
+    if(!(total>0 && paid>0 && paid+credits>=total))throw Error('A paid copy requires a recorded payment and a zero balance. Check the payment on this invoice first.');
+    const email=String(q.customer?.email || '').trim().toLowerCase();
+    if(!/^[^\s@<>,;:]+@[^\s@<>,;:]+\.[^\s@<>,;:]+$/.test(email))throw Error('Add one billing email to this invoice, save it and try again.');
+    return {id:q.id,number:q.quoteNum,total,email};
+  }
+  function paidButton(getRecord) {
+    const b=button('Send Paid Copy',event=>{
+      event.stopPropagation();
+      const q=getRecord();
+      const d=modal('Send Paid Copy'+(q?' · '+q.quoteNum:'')),body=el('div');
+      body.setAttribute('aria-live','polite');d.append(body);
+      async function review(){
+        body.replaceChildren();
+        let request;
+        try {request=paidRequest(q);} catch(e){body.append(el('p',e.message));return;}
+        if(!config()){
+          body.append(el('p','Connect invoice email in this browser to send a paid PDF.'),button('Connect this device',()=>connect(review)));return;
+        }
+        body.append(el('p','Checking the saved balance and previous deliveries…'));
+        try {
+          const info=await api({...request,action:'paidInfo'});
+          if(!d.open)return;
+          body.replaceChildren(el('strong',q.customer.co || q.customer.name || 'Customer'),
+            el('p','To: '+info.to),el('p','Paid in full · Payments '+info.paid+' · Balance due $0.00'));
+          if(info.last){
+            body.append(el('p','Previous paid copy: '+info.last.state+' · '+info.last.to+(info.last.sentAt?' · '+when(info.last.sentAt):'')));
+            if(!info.last.sentAt && info.last.state!=='Cancelled'){
+              body.append(el('p','Check Invoice email history before sending another copy.'));return;
+            }
+          }
+          const msg=el('p','This sends the current paid PDF and keeps the original invoice email on file.');
+          const send=button(info.last?.sentAt?'Send another paid copy':'Send paid PDF',async()=>{
+            if(send.disabled)return;
+            send.disabled=true;msg.textContent='Sending paid copy…';
+            try {
+              const {job}=await api({...request,action:'paidCopy',version:info.version,previous:info.previous});
+              body.replaceChildren(jobCard(job),button('Done',()=>d.close()));
+            } catch(e){
+              msg.textContent=e.message+' Check delivery history before trying again.';
+              send.replaceWith(button('Check delivery status',review));
+            }
+          });
+          send.style.cssText='background:#17613e;color:white;padding:10px 16px;border-radius:5px';
+          body.append(msg,send,button('Cancel',()=>d.close()));
+        } catch(e) {body.replaceChildren(el('p',e.message),button('Check again',review));}
+      }
+      review();
+    });
+    b.className='btn ns-send-paid-copy';
+    b.style.cssText='background:#17613e;color:white;font-size:12px;padding:7px 10px;border-radius:5px;cursor:pointer;margin:3px;white-space:nowrap';
+    return b;
+  }
+  function installPaidRows(){
+    const list=$('history-list');
+    if(!list)return;
+    function update(){
+      for(const view of list.querySelectorAll('button[onclick]')){
+        const hit=/(?:loadAndPrint|nsOpenCloudRecord)\(\s*['"]?(\d+)['"]?\s*,\s*['"]invoice['"]/.exec(view.getAttribute('onclick'));
+        if(!hit || view.nextElementSibling?.classList.contains('ns-send-paid-copy'))continue;
+        view.after(paidButton(()=>savedInvoice(hit[1])));
+      }
+    }
+    new MutationObserver(update).observe(list,{childList:true,subtree:true});
+    update();
+  }
   function history() {
     const q=current();if(!q){note('Open a saved invoice first.');return;}
     const d=modal('Invoice email · '+q.quoteNum),body=el('div');d.append(body);
     async function render() {
       body.replaceChildren();
       const c=q.customer || {}, pending=read(prefix+q.id);
-      body.append(el('p','Billing email: '+(c.email || 'Missing')));
+      body.append(el('p','Billing email: '+(c.email || 'Missing')),paidButton(()=>savedInvoice(q.id)));
       if(!config()){body.append(el('p','Automatic email is off on this device.'),button('Connect this device',()=>connect(render)));return;}
       const msg=el('p','Checking delivery history…');body.append(msg);
       try {
         const norm=v=>String(v || '').toLowerCase().trim().replace(/\s+/g,' '),account=JSON.stringify([norm(c.co || c.name),norm(c.email)]);
         const r=await api({action:'status',id:q.id,account});
         msg.remove();
+        const copies=(await api({action:'list',query:'paid invoice '+q.quoteNum,offset:0})).jobs.filter(j=>j.key.startsWith('I-'+q.id+'-paid-'));
+        if(copies.length){
+          body.append(el('h3','Paid copies'));
+          copies.forEach(j=>body.append(jobCard(j)));
+        }
         if(r.job)body.append(jobCard(r.job));
-        else {
+        else if(!copies.length) {
           body.append(el('p',pending?.error || (pending?.ready?'Queued on this device.':'No email sent for this invoice.')));
           if(c.email)body.append(button('Send customer copy',async e=>{e.currentTarget.disabled=true;await enqueue(q,true);await render();}));
           else body.append(el('p','Add the customer’s email in the builder, save the invoice, then reopen Invoice email.'));
@@ -183,7 +265,11 @@
         const r=await api({action:'list',query:search.value,offset});results.replaceChildren(el('p','Automatic invoice email is on for this device.'));
         if(r.review)results.append(el('p',r.review));
         if(!r.jobs.length)results.append(el('p','No matching deliveries.'));
-        r.jobs.forEach(j=>results.append(jobCard(j)));
+        r.jobs.forEach(j=>{
+          const card=jobCard(j), hit=/^I-(\d+)(?:-paid-|$)/.exec(j.key);
+          if(hit)card.append(paidButton(()=>savedInvoice(hit[1])));
+          results.append(card);
+        });
         if(offset)results.append(button('Previous',()=>{offset-=25;load();}));
         if(offset+25<r.total)results.append(button('Next',()=>{offset+=25;load();}));
       } catch(e){results.replaceChildren(el('p',e.message));}
@@ -200,8 +286,9 @@
     }
     const bar=$('invoice-view')?.querySelector('.no-print');
     if(bar && !$('ns-invoice-email')) {
-      const b=button('Invoice email',history);b.id='ns-invoice-email';bar.append(b);
+      const b=button('Invoice email',history);b.id='ns-invoice-email';bar.append(b,paidButton(current));
     }
+    installPaidRows();
     const historyBar=$('history-search')?.parentElement;
     if(historyBar && !$('ns-mail-log')){const b=button('Invoice email history',deliveryLog);b.id='ns-mail-log';historyBar.append(b);}
     const observer=new MutationObserver(()=>{
