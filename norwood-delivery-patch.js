@@ -880,3 +880,127 @@
   }, 3000);
 
 })();
+
+
+// Separate, customer-facing delivery copy. Only fulfillment fields are projected;
+// no prices, balances, costs, taxes, discounts, payment history or invoice terms.
+(function () {
+  'use strict';
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[ch];
+    });
+  }
+  // Descriptions and notes can contain hand-entered pricing. Strip explicitly
+  // monetary amounts, and omit financial clauses rather than exposing them.
+  function deliveryText(value) {
+    return String(value == null ? '' : value)
+      .split(/\r?\n|;|\u00b7/)
+      .map(function (part) {
+        var cleaned = part
+          .replace(/(?:[$£€]\s*|\bUSD\s*)\d[\d,]*(?:\.\d+)?(?:\s*(?:each|ea\.?|\/\s*(?:ea|door|unit|lf|ft|pc|piece)))?/gi, '')
+          .replace(/\b\d[\d,]*(?:\.\d+)?\s*(?:USD|dollars?)\b/gi, '')
+          .replace(/\b\d[\d,]*\.\d{2}\s*(?:each|ea\.?|per\s+(?:door|piece|unit))\b/gi, '')
+          .trim();
+        if (/\b(?:pric(?:e|es|ing|ed)|cost(?:s|ing)?|retail|deposit|balance|payment|paid|unpaid|discount|markup|margin|sales\s+tax|tax\s+exempt|subtotal|invoice\s+total|credit|refund|(?:delivery|freight)\s+(?:fee|charge))\b/i.test(cleaned)) return '';
+        if (/[$£€]|\bUSD\b/i.test(cleaned)) return '';
+        return cleaned.replace(/\s{2,}/g, ' ').replace(/[\s,:\-]+$/, '');
+      }).filter(Boolean).join(' · ');
+  }
+  function detail(value) { return esc(deliveryText(value)); }
+  function field(label, value) {
+    return '<div class="field"><span>' + esc(label) + '</span><div>' + (esc(value) || '—') + '</div></div>';
+  }
+  function doorDetails(line) {
+    var s = line.doorSpec || {};
+    return [
+      ['Door size', s.nominalSize], ['Hand', s.hand], ['Swing', s.swing],
+      ['Rough opening', s.roughOpening], ['Net unit size', s.netSize],
+      ['Jamb', [s.jambWidth, s.jambMaterial].filter(Boolean).join(' ')],
+      ['Texture', s.texture], ['Threshold', s.thresholdFinish],
+      ['Hinges', s.hingeFinish], ['Configuration', s.config],
+      ['', s.additionalDetails]
+    ].filter(function (pair) { return deliveryText(pair[1]); }).map(function (pair) {
+      return (pair[0] ? esc(pair[0]) + ': ' : '') + detail(pair[1]);
+    }).join(' · ');
+  }
+  function renderDeliveryCopy(invoice) {
+    var customer = invoice.customer || {};
+    var number = invoice.quoteNum || '';
+    var rows = (invoice.lines || []).map(function (line) {
+      var title = detail(line.item), description = detail(line.description), size = detail(line.size);
+      var specs = doorDetails(line);
+      return '<tr><td class="qty">' + esc(Number.isFinite(Number(line.qty)) ? Number(line.qty) : '') + '</td><td>' +
+        '<strong>' + (title || description || 'Item — refer to order') + '</strong>' +
+        (size ? ' <span class="secondary">(' + size + ')</span>' : '') +
+        (description && description !== title ? '<div class="secondary">' + description + '</div>' : '') +
+        (specs ? '<div class="specs">' + specs + '</div>' : '') +
+        '</td><td class="received"><span class="write-line"></span></td></tr>';
+    }).join('');
+    var notes = detail(customer.notes);
+    return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+      '<title>Norwood Delivery Copy ' + esc(number) + '</title><style>' +
+      '*{box-sizing:border-box}body{font:14px/1.45 system-ui,Arial,sans-serif;color:#26323c;background:#f1f3f5;margin:0}' +
+      '.toolbar{max-width:8.5in;margin:16px auto;display:flex;gap:12px;align-items:center;padding:0 12px}' +
+      'button{background:#1e5b89;color:#fff;border:0;border-radius:5px;padding:10px 18px;font:600 14px system-ui;cursor:pointer}' +
+      '.paper{width:8.5in;max-width:100%;min-height:10in;margin:0 auto 20px;background:white;padding:.4in;box-shadow:0 2px 12px #0002}' +
+      'header{display:flex;justify-content:space-between;gap:16px;border-bottom:3px solid #1e5b89;padding-bottom:12px;margin-bottom:16px}' +
+      'h1,h2,p{margin:0}h1{font-size:23px;color:#1e5b89;letter-spacing:.2px}h2{font-size:19px;text-align:right;color:#1e5b89}' +
+      '.subtitle{font-size:11px;color:#56616c}.ref{text-align:right;font-weight:700;margin-top:4px}' +
+      '.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px 24px;margin-bottom:20px}.field{min-width:0;overflow-wrap:anywhere}.field span,label{display:block;font-weight:700;font-size:10px;text-transform:uppercase;letter-spacing:.6px;color:#56616c}.field div{white-space:pre-wrap;margin-top:3px}' +
+      'table{border-collapse:collapse;width:100%;font-size:12px;table-layout:fixed}thead{display:table-header-group}th{padding:8px;background:#e7edf3;color:#1d3850;border-bottom:1px solid #9eafbf;text-align:left;font-size:10px;text-transform:uppercase}td{border-bottom:1px solid #ccd5dd;padding:8px 6px;vertical-align:top;overflow-wrap:anywhere}tr{break-inside:avoid;page-break-inside:avoid}' +
+      '.qty,.received{text-align:center}.qty{font-weight:700;font-size:14px}.write-line{display:block;margin:8px auto 2px;width:85%;border-bottom:1px solid #8796a2;height:13px}.secondary{font-size:11px;color:#4b5965}.specs{font-size:11px;font-weight:600;margin-top:3px}' +
+      '.notes{margin-top:16px;overflow-wrap:anywhere}.notes p{margin-top:4px}.receipt{break-inside:avoid;page-break-inside:avoid;margin-top:24px;border-top:1px solid #9eafbf;padding-top:12px}.receipt h3{font-size:13px;margin:0 0 6px}.receipt p{font-size:11px}.remarks{height:30px;border-bottom:1px solid #8c99a4;margin-bottom:25px}.signatures{display:grid;grid-template-columns:2fr 1fr 1fr;gap:18px;margin-top:28px}.signatures div{border-top:1px solid #344451;padding-top:4px;font-size:10px}' +
+      '@page{size:letter portrait;margin:.4in}@media print{body{background:white}.toolbar{display:none!important}.paper{width:auto;min-height:0;max-width:none;margin:0;padding:0;box-shadow:none}th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}' +
+      '</style></head><body><div class="toolbar"><button id="delivery-print" type="button">Print / Save PDF</button><span>Delivery copy · no pricing</span></div>' +
+      '<main class="paper"><header><div><h1>NORWOOD SUPPLY</h1><p class="subtitle">Doors · Millwork · Building Materials<br>6200 Norwood Ave, Jacksonville, FL 32208<br>(904) 768-6818 · norwoodsupply.com</p></div>' +
+      '<div><h2>DELIVERY COPY</h2><div class="ref">' + esc(number) + '</div></div></header>' +
+      '<section class="fields">' + field('Customer', [customer.name, customer.co].filter(Boolean).join('\n')) +
+      field('Deliver to', customer.shipto || customer.addr) + field('Contact phone', customer.phone) + field('Invoice date', invoice.date) +
+      field('Salesperson', customer.rep || invoice.rep) + '<div class="field"><span>Delivery date</span><div>____________________</div></div></section>' +
+      '<table><colgroup><col style="width:12%"><col><col style="width:16%"></colgroup><thead><tr><th class="qty">Qty ordered</th><th>Description / specifications</th><th class="received">Qty delivered</th></tr></thead><tbody>' +
+      rows + '</tbody></table>' +
+      (notes ? '<section class="notes"><label>Order notes</label><p>' + notes + '</p></section>' : '') +
+      '<section class="receipt"><h3>Delivery acknowledgment</h3><p>Received the quantities noted above. Record shortages or visible damage below.</p><label style="margin-top:10px">Exceptions / comments</label><div class="remarks"></div>' +
+      '<div class="signatures"><div>Recipient signature</div><div>Driver</div><div>Date / time</div></div></section></main></body></html>';
+  }
+  function printDeliveryCopy() {
+    var id = typeof currentInvoiceRecordId === 'undefined' ? null : currentInvoiceRecordId;
+    if (id == null || String(id) === '') { alert('Save the invoice first.'); return; }
+    var q = getSavedQuotes().find(function (entry) {
+      return entry && entry.type === 'invoice' && !entry.removed && String(entry.id) === String(id);
+    });
+    if (!q || !Array.isArray(q.lines) || !q.lines.length) {
+      alert('Could not find a saved invoice with items. Reopen the invoice and try again.'); return;
+    }
+    var popup = window.open('', '_blank');
+    if (!popup) { alert('Allow pop-ups for the Norwood tool to open the delivery copy.'); return; }
+    popup.document.open();
+    popup.document.write(renderDeliveryCopy(q));
+    popup.document.close();
+    popup.opener = null;
+    popup.document.getElementById('delivery-print').addEventListener('click', function () {
+      popup.focus();
+      popup.print();
+    });
+    popup.focus();
+  }
+  function addDeliveryCopyButton() {
+    if (document.getElementById('ns-delivery-copy-btn')) return;
+    var toolbar = document.querySelector('#invoice-view > .no-print');
+    if (!toolbar) return;
+    var button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'ns-delivery-copy-btn';
+    button.className = 'btn';
+    button.textContent = '🖨️ Print Delivery Copy';
+    button.title = 'Print a delivery copy without prices or payment details';
+    button.style.cssText = 'background:#1e5b89;color:#fff;padding:8px 16px;border-radius:5px;font-size:12px;font-weight:600;border:none;cursor:pointer';
+    button.addEventListener('click', printDeliveryCopy);
+    var print = toolbar.querySelector('button[onclick="window.print()"]');
+    if (print) print.insertAdjacentElement('afterend', button);
+    else toolbar.appendChild(button);
+  }
+  addDeliveryCopyButton();
+})();
