@@ -71,10 +71,10 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mo
  var D=root.document;
  var order=[
   'tab-quote','tab-deliveries','tab-receiving','New Quote','df-tab-btn',
-  'tab-invoices','tab-credits','tab-door-pictures','Activity','tab-stocklist',
+  'tab-invoices','tab-credits','tab-door-pictures','Activity','tab-operations',
   'tab-history','tab-orders','tab-pickup','tab-price-list','tab-polog',
   'tab-inquiries','tab-beams','tab-lumber','tab-admin','tab-catalog',
-  'tab-inventory','tab-operations','tab-reports'
+  'tab-inventory','tab-stocklist','tab-reports'
  ];
  function arrange(){
   var nav=D.querySelector('.nav');
