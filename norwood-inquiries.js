@@ -55,7 +55,7 @@ function vendorMerge(rows,incoming){
   panel.innerHTML=`<div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
   <input type="search" id="vi-search" placeholder="Search product, customer or vendor" style="padding:8px;width:260px">
   <label><input type="checkbox" id="vi-due"> Waiting 48+ hours</label>
-  <button id="vi-clear">Clear filters</button>
+  <button id="vi-clear">Clear filters</button><button id="vi-sync">Refresh log</button><span id="vi-state" role="status"></span>
   <a href="https://mail.google.com/mail/#search/in%3Asent+newer_than%3A45d+%7Bsubject%3Aprice+subject%3Aquote+subject%3ARFQ+subject%3Aavailability%7D" target="_blank" rel="noopener">Check Gmail sent mail ↗</a>
   </div><p style="color:#635737">Gmail drafts stay Pending until you confirm sending. Direct Gmail requests and replies need review.</p>
   <details><summary style="cursor:pointer;font-weight:bold">Import sent requests</summary>
@@ -65,6 +65,41 @@ function vendorMerge(rows,incoming){
   $('inq-kpis').before(panel);
   $('vi-search').oninput=$('vi-due').onchange=()=>renderInquiries();
   $('vi-clear').onclick=()=>{$('vi-search').value='';$('vi-due').checked=false;filterInquiries('all')};
+  // A failed initial listener can leave the SDK cache stale. A transaction
+  // reads the server directly, including when the live stream is unavailable.
+  let busy=false;
+  async function refresh(){
+    if(busy)return;
+    const label=$('vi-state'), local=getInquiries();
+    busy=true;label.textContent='Checking shared log…';
+    try{
+      const db=nsSyncDb(), ref=db.collection('ns_sync').doc('ns_inquiries');
+      const rows=await db.runTransaction(async tx=>(await tx.get(ref)).data()?.data);
+      if(!Array.isArray(rows))throw Error();
+      const current=getInquiries();
+      function canonical(x){
+        if(Array.isArray(x))return x.map(canonical);
+        if(x&&typeof x==='object')return Object.fromEntries(Object.keys(x).sort().map(k=>[k,canonical(x[k])]));
+        return x;
+      }
+      const same=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
+      if(current.some(x=>!same(x,rows.find(y=>y.id===x.id)))||nsSyncApplying.ns_inquiries){
+        label.textContent='Local edits differ from server. Kept this copy. Retry after saving.';return;
+      }
+      if(!same(current,rows)){
+        if(!same(local,current)||$('inq-list').contains(document.activeElement)){
+          label.textContent='New data available. Click Refresh log.';return;
+        }
+        localStorage.setItem('ns_inquiries',JSON.stringify(rows));
+        renderInquiries();
+      }
+      label.textContent='Server checked '+new Date().toLocaleTimeString()+' · '+rows.length+' requests';
+    }catch(e){label.textContent='Server unavailable. Showing saved copy. Retry Refresh log.'}
+    finally{busy=false}
+  }
+  $('vi-sync').onclick=refresh;
+  $('tab-inquiries').addEventListener('click',refresh);
+  if($('page-inquiries').classList.contains('active'))refresh();
   $('vi-file').onchange=async function(){if(this.files[0])$('vi-data').value=await this.files[0].text();this.value=''};
   $('vi-import').onclick=async function(){
     this.disabled=true;
@@ -84,7 +119,7 @@ function vendorMerge(rows,incoming){
         return merged.length-data.length;
       });
       $('vi-data').value='';info.textContent=' Added '+result+' inquiries to shared log.';
-      $('vi-clear').click();
+      $('vi-clear').click();await refresh();
     }catch(e){info.textContent=' Import error. '+e.message}
     finally{this.disabled=false}
   };
