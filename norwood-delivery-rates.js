@@ -28,6 +28,30 @@
     panel.id='nw-rate';
     panel.style.cssText='background:#f4f8f6;padding:10px 15px;color:#164839;font:13px/1.45 system-ui';
     panel.innerHTML='<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><select aria-label="Delivery pricing" id="nw-mode" style="padding:5px"><option value="auto">Standard delivery</option><option value="pickup">Pickup</option><option value="manual">Manual charge</option><option value="saved" disabled>Saved charge</option></select><label>Road miles <input id="nw-mi" type="number" min="0" step="any" placeholder="mi" style="width:68px;padding:5px"></label></div><div id="nw-status" role="status" style="font-weight:600;margin:5px 0"></div><a id="nw-check" target="_blank" rel="noopener noreferrer" style="color:#125882">Check route in Google Maps ↗</a> <label id="nw-rush-label"><input type="checkbox" id="nw-rush"> Rush +$50</label><input id="nw-why" aria-label="Override reason" placeholder="Approval / reason" style="width:100%;padding:5px;box-sizing:border-box">';
+    // Internal comparison only. Never copy these inputs into getCustomer or the order.
+    const fields=['distance','hours','truck','labor','extras'];
+    const titles=['Round-trip mi','Driver hours','Truck $/mi','Labor $/hr','Extras $'];
+    panel.innerHTML+=`
+      <style>
+        @media print {#nw-internal-cost {display:none!important}}
+        #nw-internal-cost{background:white;border:1px solid #d6e4dc;border-radius:7px;margin-top:10px;padding:10px;color:#183b35}
+        #nw-internal-cost [data-pair]{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+        #nw-internal-cost strong{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+        #nw-internal-cost input{width:100%;padding:5px;box-sizing:border-box;border:1px solid #b6ccc4;border-radius:4px;font-size:13px}
+        #nw-internal-cost summary{cursor:pointer;color:#145978;font-weight:600}
+      </style>
+      <section id="nw-internal-cost" data-html2canvas-ignore="true" hidden>
+        <div style="font-size:10px;letter-spacing:1px;font-weight:bold;margin-bottom:6px">NORWOOD • INTERNAL ONLY</div>
+        <div data-pair><div>Customer pays<strong id="nw-collected"></strong></div>
+        <div><span id="nw-cost-label">Est. trip cost</span><strong id="nw-trip"></strong></div></div>
+        <div id="nw-gap" style="padding:5px 0;font-size:14px;font-weight:bold" aria-live="polite"></div>
+        <div id="nw-basis" style="font-size:12px;margin-bottom:6px"></div>
+        <details id="nw-adjust"><summary>Trip costs and assumptions</summary>
+          <div data-pair style="margin:7px 0">`+fields.map((f,i)=>'<label>'+titles[i]+'<input type="number" min="0" step="any" id="nw-cost-'+f+'"></label>').join('')+`</div>
+          <button type="button" id="nw-restore">Reset estimates</button>
+          <div style="font-size:11px;margin-top:6px">Use recorded figures for a dedicated trip. Blank fields use estimates. Edits stay on this screen only and never change the charge.</div>
+        </details>
+      </section>`;
     fee.parentElement.after(panel);
     const mode=el('nw-mode'),mi=el('nw-mi'),status=el('nw-status'),map=el('nw-check'),rush=el('nw-rush'),why=el('nw-why');
     const norm=s=>String(s||'').toLowerCase().replace(/[.,\s]+/g,' ').trim();
@@ -38,6 +62,45 @@
     let blocked='',saved=null,seq=0,timer,route='',pending=false;
     function cancel(){seq++;clearTimeout(timer);route='';pending=false}
     const dollars=v=>v.toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:0,maximumFractionDigits:2});
+    const localInputs=fields.map(f=>el('nw-cost-'+f));
+    const money=n=>n.toLocaleString('en-US',{style:'currency',currency:'USD'});
+    function clearTrip(){
+      localInputs.forEach(input=>input.value='');
+      el('nw-adjust').open=false;
+    }
+    function compareTrip(){
+      const card=el('nw-internal-cost');
+      const charge=Number(fee.value);
+      card.hidden=!lines.length||mode.value==='pickup'||fee.value===''||!Number.isFinite(charge)||charge<0||
+        (mode.value==='saved'&&(saved?.mode==='pickup'||(!saved&&!charge)));
+      if(card.hidden)return;
+      const area=areas.findIndex(a=>a.includes(zipOf(address())));
+      const oneWay=mi.value!==''?Number(mi.value):[10,20,30,45,55,75][area];
+      const zone=limits.findIndex(bound=>oneWay<=bound);
+      const base=[oneWay*2,[1,1.5,2,2.5,3,3.5][zone],0.70,25,0];
+      const values=localInputs.map((input,i)=>{
+        input.placeholder=Number.isFinite(base[i])?String(base[i]):'Enter';
+        return input.validity?.badInput?NaN:input.value===''?base[i]:Number(input.value);
+      });
+      const gap=el('nw-gap'),basis=el('nw-basis');
+      el('nw-collected').textContent=money(charge);
+      const complete=localInputs.slice(0,4).every(input=>input.value!=='');
+      el('nw-cost-label').textContent=complete?'Entered trip cost':'Est. trip cost';
+      if(!values.every(v=>Number.isFinite(v)&&v>=0)){
+        el('nw-trip').textContent='—';gap.textContent='';
+        basis.textContent='Enter round-trip miles and driver hours below. Use nonnegative amounts.';return;
+      }
+      const [distance,hours,truck,labor,extra]=values;
+      const cost=Math.round((distance*truck+hours*labor+extra)*100);
+      const diff=Math.round(charge*100)-cost;
+      el('nw-trip').textContent=money(cost/100);
+      gap.style.color=diff<0?'#943c1b':'#00644b';
+      gap.textContent=diff===0?'Delivery breaks even':(diff<0?'Norwood covers ':'Above cost ')+money(Math.abs(diff)/100);
+      const zipBased=!localInputs[0].value&&(!mi.value||route.startsWith('ZIP estimate')||saved?.zipEstimate);
+      basis.textContent=(zipBased?'ZIP estimate • ':'')+Number(distance.toFixed(2))+' mi round trip × '+money(truck)+' + '+hours+' hr × '+money(labor)+(extra?' + '+money(extra)+' extras':'');
+    }
+    localInputs.forEach(input=>input.oninput=compareTrip);
+    el('nw-restore').onclick=()=>{clearTrip();compareTrip()};
     function update(){
       const auto=mode.value==='auto',manual=mode.value==='manual';
       mi.parentElement.hidden=!auto;
@@ -48,6 +111,7 @@
       blocked='';
       function note(s,error=''){
         status.textContent=s; blocked=error;
+        compareTrip();
         status.style.color=error?'#913c0a':'#164839';
       }
       if(mode.value==='saved')return note('Saved price retained. Select Standard to recalculate.');
@@ -81,10 +145,12 @@
     const render=window.renderSummary;
     window.renderSummary=function(){update();return render.apply(this,arguments)};
     function reset(type){
+      clearTrip();
       cancel();
       explicitPickup=false;mode.value=type;mi.value='';rush.checked=false;why.value='';saved=null;
     }
     function lookup(){
+      clearTrip();
       cancel();
       const key=norm(address());
       mi.value='';
@@ -139,7 +205,7 @@
       }
     });
     mode.onchange=()=>{explicitPickup=mode.value==='pickup';cancel();if(mode.value==='auto'&&!mi.value)lookup();else renderSummary()};
-    mi.oninput=()=>{cancel();renderSummary()};
+    mi.oninput=()=>{clearTrip();cancel();renderSummary()};
     rush.onchange=()=>renderSummary();
     why.oninput=update;
     fee.addEventListener('input',()=>{cancel();mode.value='manual';update()},true);
