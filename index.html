@@ -738,7 +738,7 @@ tr:hover td{background:#fdf9f3}
         <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
           <button onclick="closeQuoteInqModal()" style="padding:9px 20px;border-radius:6px;border:1.5px solid #d5c8a8;background:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;color:#6b5a3a">Cancel</button>
           <button onclick="saveQuoteInquiryOnly()" style="padding:9px 20px;border-radius:6px;border:none;background:#8B6914;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Save Only</button>
-          <button onclick="sendQuoteInquiryEmails()" style="padding:9px 24px;border-radius:6px;border:none;background:#2980d4;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Send Emails</button>
+          <button onclick="sendQuoteInquiryEmails()" style="padding:9px 24px;border-radius:6px;border:none;background:#2980d4;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Open Gmail draft</button>
         </div>
       </div>
     </div>
@@ -1714,7 +1714,7 @@ tr:hover td{background:#fdf9f3}
       <div style="display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap">
         <button onclick="closeInqModal()" style="padding:9px 20px;border-radius:6px;border:1.5px solid #d5c8a8;background:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;color:#6b5a3a">Cancel</button>
         <button onclick="saveInquiryOnly()" style="padding:9px 20px;border-radius:6px;border:none;background:#8B6914;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Save Only</button>
-        <button onclick="sendInquiryEmails()" style="padding:9px 24px;border-radius:6px;border:none;background:#2980d4;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Send Emails</button>
+        <button onclick="sendInquiryEmails()" style="padding:9px 24px;border-radius:6px;border:none;background:#2980d4;color:#fff;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit">Open Gmail draft</button>
       </div>
     </div>
   </div>
@@ -8313,8 +8313,8 @@ function sendInquiryEmails(){
       '&su='+encodeURIComponent(subject)+
       '&body='+encodeURIComponent(bodyText);
   }
-  window.open(gmailUrl,'_blank');
-  saveInqRecord(product,vendors,qty,cust,needBy,notes,'Sent');
+  if(!window.open(gmailUrl,'_blank')){showToast('Gmail blocked. Allow pop-ups or save the inquiry.','#c04040');return;}
+  saveInqRecord(product,vendors,qty,cust,needBy,notes,'Pending');
   showToast(vendors.length>1 ? 'One email opened, BCC to all '+vendors.length+' vendors' : 'Gmail opened for '+vendors[0].rep,'#2d6a30');
   closeInqModal();
 }
@@ -8567,8 +8567,8 @@ function sendQuoteInquiryEmails(){
   } else {
     gmailUrl='https://mail.google.com/mail/?view=cm&fs=1'+'&to='+encodeURIComponent(rep.email||'')+'&bcc='+encodeURIComponent(vendors.map(function(v){return v.email;}).join(','))+'&su='+encodeURIComponent(subject)+'&body='+encodeURIComponent(bodyText);
   }
-  window.open(gmailUrl,'_blank');
-  saveInqRecord(product,vendors,'',cust,needBy,notes,'Sent');
+  if(!window.open(gmailUrl,'_blank')){showToast('Gmail blocked. Allow pop-ups or save the inquiry.','#c04040');return;}
+  saveInqRecord(product,vendors,'',cust,needBy,notes,'Pending');
   showToast(vendors.length>1 ? 'One email opened, BCC to all '+vendors.length+' vendors' : 'Gmail opened for '+vendors[0].rep,'#2d6a30');
   closeQuoteInqModal();
 }
@@ -8586,7 +8586,7 @@ function renderInquiries(){
   var kEl=document.getElementById('inq-kpis');
   var sEl=document.getElementById('inq-summary-lbl');
   if(!el) return;
-  var all=getInquiries();
+  var all=vendorView(getInquiries());
   var filt='all'; try{filt=document.getElementById('inq-status-filter').value;}catch(e){}
   var shown=filt==='all'?all:all.filter(function(i){return i.status===filt;});
   if(kEl){
@@ -8659,20 +8659,20 @@ function renderInquiries(){
           '<span style="font-weight:700;font-size:12px;'+nameCellExtra+'">'+v.name+'</span>'+bestBadge+
         '</td>'+
         '<td style="padding:7px 10px"><select onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'status\',this.value)" style="padding:3px 8px;border-radius:4px;border:1px solid '+vc.border+';background:'+vc.bg+';color:'+vc.color+';font-size:11px;font-weight:700;font-family:inherit;outline:none">'+so+'</select></td>'+
-        '<td style="padding:7px 10px"><input type="text" value="'+(v.price||'')+'" placeholder="$0.00" onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'price\',this.value)" style="width:80px;padding:3px 7px;border-radius:4px;border:1px solid '+(isBest?'#2d6a30':'#d5c8a8')+';font-size:12px;font-weight:'+(isBest?'700':'400')+';color:'+(isBest?'#2d6a30':'#2c2416')+';font-family:inherit;outline:none"></td>'+
-        '<td style="padding:7px 10px"><input type="text" value="'+(v.leadTime||'')+'" placeholder="Lead time" onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'leadTime\',this.value)" style="width:80px;padding:3px 7px;border-radius:4px;border:1px solid #d5c8a8;font-size:12px;font-family:inherit;outline:none"></td>'+
-        '<td style="padding:7px 10px"><input type="text" value="'+(v.notes||'')+'" placeholder="Notes..." onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'notes\',this.value)" style="width:100px;padding:3px 7px;border-radius:4px;border:1px solid #d5c8a8;font-size:12px;font-family:inherit;outline:none"></td>'+
+        '<td style="padding:7px 10px"><input type="text" value="'+vendorEscape(v.price)+'" placeholder="$0.00" onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'price\',this.value)" style="width:80px;padding:3px 7px;border-radius:4px;border:1px solid '+(isBest?'#2d6a30':'#d5c8a8')+';font-size:12px;font-weight:'+(isBest?'700':'400')+';color:'+(isBest?'#2d6a30':'#2c2416')+';font-family:inherit;outline:none"></td>'+
+        '<td style="padding:7px 10px"><input type="text" value="'+vendorEscape(v.leadTime)+'" placeholder="Lead time" onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'leadTime\',this.value)" style="width:80px;padding:3px 7px;border-radius:4px;border:1px solid #d5c8a8;font-size:12px;font-family:inherit;outline:none"></td>'+
+        '<td style="padding:7px 10px"><input type="text" value="'+vendorEscape(v.notes)+'" placeholder="Notes..." onchange="setVendorReply('+inq.id+',\''+v.name+'\',\'notes\',this.value)" style="width:100px;padding:3px 7px;border-radius:4px;border:1px solid #d5c8a8;font-size:12px;font-family:inherit;outline:none"></td>'+
         '<td style="padding:7px 10px">'+attachHtml+'</td>'+
-        '<td style="padding:7px 10px"><div style="display:flex;gap:4px;flex-wrap:wrap"><button onclick="createPOFromInquiry('+inq.id+',\''+v.name+'\')" style="background:'+(isBest?'#2d6a30;border:1px solid #1a5c22':'#1a2438;border:1px solid #0f1620')+';border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;color:#fff;font-weight:'+(isBest?'700':'600')+';font-family:inherit;white-space:nowrap" title="Create Purchase Order for '+v.name+'">📦 Create PO</button><button onclick="resendToVendor('+inq.id+','+vi+')" style="background:#eaf4fd;border:1px solid #90c8f0;border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;color:#2980d4;font-family:inherit">Resend</button></div></td>'+
+        '<td style="padding:7px 10px"><div style="display:flex;gap:4px;flex-wrap:wrap"><button onclick="createPOFromInquiry('+inq.id+',\''+v.name+'\')" style="background:'+(isBest?'#2d6a30;border:1px solid #1a5c22':'#1a2438;border:1px solid #0f1620')+';border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;color:#fff;font-weight:'+(isBest?'700':'600')+';font-family:inherit;white-space:nowrap" title="Create Purchase Order for '+v.name+'">📦 Create PO</button><button onclick="resendToVendor('+inq.id+','+inq.vendors.indexOf(v)+')" style="background:#eaf4fd;border:1px solid #90c8f0;border-radius:4px;padding:3px 8px;font-size:11px;cursor:pointer;color:#2980d4;font-family:inherit">Resend</button></div></td>'+
       '</tr>';
     }
     var sortNote=hasPrices?'<div style="font-size:11px;color:#2d6a30;background:#f0fff4;border-top:1px solid #b7dfc4;padding:6px 14px">↕ Sorted lowest price first — enter prices above to rank vendors automatically</div>':'';
     html+='<div style="background:#fff;border-radius:8px;border:1.5px solid #e0d5c0;margin-bottom:14px;overflow:hidden">'+
       '<div style="background:#1a2438;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">'+
-        '<div><div style="font-size:14px;font-weight:700;margin-bottom:4px">'+inq.product+'</div>'+
+        '<div><div style="font-size:14px;font-weight:700;margin-bottom:4px">'+vendorEscape(inq.product)+vendorLinks(inq)+'</div>'+
         '<div style="display:flex;gap:12px;flex-wrap:wrap">'+
-          (inq.qty?'<span style="font-size:11px;color:#9baab8">Qty: '+inq.qty+'</span>':'')+
-          (inq.customer?'<span style="font-size:11px;color:#9baab8">For: '+inq.customer+'</span>':'')+
+          (inq.qty?'<span style="font-size:11px;color:#9baab8">Qty: '+vendorEscape(inq.qty)+'</span>':'')+
+          (inq.customer?'<span style="font-size:11px;color:#9baab8">For: '+vendorEscape(inq.customer)+'</span>':'')+
           (nbs?'<span style="font-size:11px;color:#f0c040">Need by: '+nbs+'</span>':'')+
         '</div></div>'+
         '<div style="display:flex;align-items:center;gap:10px">'+
@@ -8681,7 +8681,7 @@ function renderInquiries(){
           '<button onclick="deleteInquiry('+inq.id+')" style="background:transparent;border:none;color:#c04040;cursor:pointer;font-size:14px;padding:2px 4px">x</button>'+
         '</div>'+
       '</div>'+
-      (inq.notes?'<div style="background:#fdf9f3;padding:8px 16px;font-size:12px;color:#6b5a3a;border-bottom:1px solid #e0d5c0">'+inq.notes+'</div>':'')+
+      (inq.notes?'<div style="background:#fdf9f3;padding:8px 16px;font-size:12px;color:#6b5a3a;border-bottom:1px solid #e0d5c0">'+vendorEscape(inq.notes)+'</div>':'')+
       '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">'+
       '<thead><tr style="background:#f5f0e8">'+
         '<th style="padding:7px 10px;text-align:left;font-size:10px;font-weight:700;color:#6b5a3a;text-transform:uppercase;white-space:nowrap">Vendor</th>'+
@@ -10570,6 +10570,7 @@ console.log('[PICKUP] active');
   <script src="norwood-operations.js?v=20261027-whole-counts"></script>
   <script src="norwood-delivery-rates.js?v=20270101-trip-cost"></script>
   <script src="norwood-navigation.js?v=20270101-delivery-rates"></script>
+  <script src="norwood-inquiries.js?v=20270101-v1"></script>
   <script src="norwood-fulfillment.js?v=20260930-customer-receipt"></script>
   <script src="norwood-credits.js?v=20261116-credit-memo"></script>
   <script src="ns-version.js?v=20260930-customer-receipt"></script>
