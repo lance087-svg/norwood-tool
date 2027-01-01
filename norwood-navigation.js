@@ -116,3 +116,10 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mo
   script.src = 'norwood-special-order-report.js?v=20261213a';
   document.head.appendChild(script);
 })();
+
+/* Quote Builder delivery pricing. */
+(function(){
+  var script = document.createElement('script');
+  script.src = 'norwood-delivery-rates.js?v=20270101';
+  document.head.appendChild(script);
+})();
