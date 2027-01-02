@@ -65,13 +65,102 @@ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mo
 })();
 
 
+/* Office yard count viewer. Only attach the encrypted log while visible. */
+(function(root){
+ 'use strict';
+ const D=root.document;
+ function mount(){
+  const nav=D.querySelector('.nav'),first=D.querySelector('.page');
+  if(!nav||!first||D.getElementById('tab-yard'))return;
+  const tab=D.createElement('button');
+  tab.id='tab-yard';tab.className='tab';tab.textContent='🪵 Yard Counts';
+  tab.onclick=()=>root.showPage('yard',tab);
+  nav.append(tab);
+  const page=D.createElement('div');page.id='page-yard';page.className='page';
+  first.before(page);
+  page.innerHTML=`<section style="max-width:1160px;margin:auto;color:#172d42">
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <h2 style="flex:auto">Yard Counts</h2>
+      <a href="inventory.html?v=yard" target="_blank" rel="noopener" style="color:#145a8c">Inventory Manager</a>
+      <button class="btn btn-g" data-refresh>Refresh</button>
+    </div>
+    <p style="margin:10px 0">Last physical count for each product and location. Sales and deliveries may have changed stock.</p>
+    <form hidden style="padding:14px;background:white;border-radius:10px">
+      <label>Connect this browser to the existing sheet<br>
+      <input type="password" autocomplete="off" required placeholder="Paste the full crew link" style="padding:12px;width:min(100%,460px);font-size:16px"></label>
+      <button class="btn btn-g">Connect</button>
+    </form>
+    <div data-tools hidden>
+      <input type="search" aria-label="Search yard counts" placeholder="Search product, SKU or rack" style="width:min(100%,430px);font-size:16px;padding:11px;margin:6px 12px 6px 0;border-radius:8px;border:1px solid #94a3b8">
+      <label><input type="checkbox"> Include earlier counts</label>
+    </div>
+    <p role="status" style="font-weight:bold;margin:10px 0"></p>
+    <div data-list style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px;align-items:start"></div>
+  </section>`;
+  const get=s=>page.querySelector(s),list=get('[data-list]'),form=get('form'),tools=get('[data-tools]'),search=get('[type=search]'),history=get('[type=checkbox]'),status=get('[role=status]');
+  let generation=0,stop,ready;
+  function close(){generation++;if(stop)stop();stop=null}
+  function load(){
+    if(root.yardStore)return Promise.resolve();
+    if(!ready)ready=new Promise((resolve,reject)=>{
+      const s=D.createElement('script');s.src='yard-store.js?v=20270102';
+      s.onload=resolve;s.onerror=()=>{ready=null;reject(Error('Could not load viewer.'))};D.head.append(s);
+    });
+    return ready;
+  }
+  async function open(token){
+    close();
+    const current=generation;
+    list.replaceChildren();tools.hidden=true;form.hidden=true;
+    status.textContent='Loading yard counts…';
+    function fail(e){
+      if(current!==generation)return;
+      form.hidden=false;status.textContent='Unable to refresh. '+e.message;
+    }
+    try{
+      const key=token||localStorage.getItem('nsYardSheet');
+      if(!key){form.hidden=false;status.textContent='Use the same link the crew uses.';return}
+      await load();
+      const api=await root.yardStore(root.firebase.firestore(),key);
+      if(token&&!await api.catalog())throw Error('Sheet not found. Check the link.');
+      if(current!==generation)return;
+      if(token)localStorage.setItem('nsYardSheet',key);
+      stop=api.watch((rows,cached)=>{
+        if(current!==generation)return;
+        tools.hidden=false;
+        function draw(){
+          const seen=new Set(),cards=[],query=search.value.trim().toLowerCase();
+          for(const row of rows){
+            const id=JSON.stringify([row.name,row.place]).toLowerCase();
+            if(!history.checked&&seen.has(id))continue;
+            seen.add(id);
+            if(!id.includes(query))continue;
+            const card=root.yardCard(row,api);
+            const tag=D.createElement('small');tag.style.display='block';tag.style.marginTop='8px';
+            tag.textContent=row.posted?'Applied to inventory':'Physical count only';
+            card.append(tag);cards.push(card);
+          }
+          list.replaceChildren(...cards);
+          status.textContent=cached?'Waiting for current counts…':!rows.length?'No yard counts yet. Saved counts will appear here.':!cards.length?'No matching counts.':cards.length+' displayed · Jacksonville time';
+        }
+        search.oninput=history.onchange=draw;draw();
+      },fail);
+    }catch(e){fail(e)}
+  }
+  form.onsubmit=e=>{e.preventDefault();const field=get('[type=password]'),key=field.value.trim().split('#').pop();field.value='';open(key)};
+  get('[data-refresh]').onclick=()=>open();
+  new MutationObserver(()=>{if(page.classList.contains('active'))open();else close()}).observe(page,{attributes:true,attributeFilter:['class']});
+ }
+ if(D.readyState==='loading')D.addEventListener('DOMContentLoaded',mount);else mount();
+})(window);
+
 /* Keep the main navigation in Lance's requested order. */
 (function(root){
  'use strict';
  var D=root.document;
  var order=[
   'tab-quote','tab-deliveries','tab-receiving','New Quote','df-tab-btn',
-  'tab-invoices','tab-credits','tab-door-pictures','Activity','tab-operations',
+  'tab-invoices','tab-credits','tab-door-pictures','Activity','tab-operations','tab-yard',
   'tab-history','tab-orders','tab-pickup','tab-price-list','tab-polog',
   'tab-inquiries','tab-beams','tab-lumber','tab-admin','tab-catalog',
   'tab-inventory','tab-stocklist','tab-reports'
