@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#172d42">
+<title>Norwood · Yard Inventory</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f5;color:#172d42;font:16px/1.4 system-ui}
+header{background:#172d42;color:white;padding:16px 5%;border-bottom:4px solid #eda943}
+header span{color:#ffca73;font-size:13px;font-weight:bold;letter-spacing:2px}
+h1,h2,p{margin:4px 0 12px}h1{font-size:26px;margin:0}h2{font-size:21px}
+main{max-width:620px;margin:auto;padding:16px}form{background:white;padding:16px;border-radius:16px;margin-bottom:20px}
+label{display:block;font-weight:650;margin-top:12px}
+input,button,select,.camera{width:100%;min-height:48px;border-radius:10px;border:1px solid #9cadba;padding:10px;font:inherit;color:inherit;background:white;margin-top:5px}
+button,.camera{cursor:pointer;font-weight:bold;text-align:center;background:#eaf2fa;border:0;color:#174773}
+.primary{background:#12644e;color:white;margin-top:14px;font-size:19px}
+button:disabled{opacity:.55}.pair{display:flex;gap:10px}.pair>*{flex:1;min-width:0}
+canvas{width:100%;margin-top:12px;cursor:crosshair}#qty{font-size:28px;font-weight:bold}
+small{display:block;color:#516575}#msg,#result{font-weight:bold;color:#8e4207}fieldset{margin:0;border:0;padding:0;min-width:0}
+input[type=checkbox]{width:24px;min-height:24px;vertical-align:middle}
+</style></head>
+<body><header><span>NORWOOD SUPPLY</span><h1>Yard Inventory</h1></header>
+<main><p role="status" id="msg">Opening count sheet…</p>
+<section id="sheet" hidden>
+<form id="entry"><fieldset id="fields"><h2>New physical count</h2>
+<label>Your name<input required id="who" maxlength="40" autocomplete="given-name"></label>
+<label>Product or SKU<input list="products" id="product" required maxlength="150" placeholder="2×4×8 pressure treated"></label>
+<datalist id="products"></datalist>
+<label>Rack or location<input id="place" maxlength="60" required placeholder="A1 or Whole yard"></label>
+<div class="pair"><label class="camera">Take photo<input hidden type="file" accept="image/*" capture="environment" id="camera"></label>
+<label class="camera">Choose photo<input hidden type="file" accept="image/*" id="file"></label></div>
+<div id="preview" hidden><canvas id="canvas"></canvas>
+<small>For straight stacks, tap the top left and bottom right corners of the board ends. Check every dot. Tap to add or remove dots.</small>
+<p id="hint" role="status"></p>
+<div class="pair"><button type="button" id="grid">Select stack</button><button type="button" id="manual">Tap to count</button></div>
+<button type="button" id="ai" hidden>Suggest with on-device AI</button>
+<button type="button" id="remove">Remove photo</button></div>
+<label>Pieces in this location<input required id="qty" inputmode="numeric" type="number" min="0" max="999999" step="1"></label>
+<label><input type="checkbox" id="verify" required> I checked this total</label>
+<button class="primary" type="submit">Save count</button></fieldset>
+<p role="status" id="result"></p></form>
+<h2>Last physical counts</h2><small>By product and location. Sales may have changed stock.</small>
+<input id="search" type="search" placeholder="Find a product or rack" aria-label="Find counts">
+<div id="cards"></div></section></main>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+<script src="yard-store.js"></script><script src="yard-count.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyAf50oc1i0ec1hsD_pPQNjj_tqcpIt0Sig",
+  authDomain: "norwood-supply.firebaseapp.com",
+  projectId: "norwood-supply",
+  storageBucket: "norwood-supply.firebasestorage.app",
+  messagingSenderId: "933963197210",
+  appId: "1:933963197210:web:c362a02d3d1a8d010d9aa3",
+  measurementId: "G-6QWRWPECGH"
+};
+</script><script src="yard.js"></script></body></html>
